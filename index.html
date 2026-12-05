@@ -1154,55 +1154,83 @@ window.addEventListener('resize',resize);
 
 setLang('en');setMode('pick');
 
-/* ===== Stage 3: AVO / DHI checks on SYNTHETIC angle stacks (the loaded cube is post-stack, so angle stacks are modelled) ===== */
-const AVO={ang:[5,20,35],bgK:0.15,lensK:1.5,noise:0.05};
-function avoCompute(){
-  const nx=S.sec.nx,ns=S.segy.ns,A0=S.sec.data,N=nx*ns;
-  const lens=(x,t)=>x>=Math.round(nx*0.18)&&x<=Math.round(nx*0.42)&&t>=Math.round(ns*0.50)&&t<=Math.round(ns*0.60);
-  const clip=clipOf(A0),sin2=AVO.ang.map(a=>Math.pow(Math.sin(a*Math.PI/180),2));
-  let seed=12345;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296-0.5};
-  const stk=sin2.map(()=>new Float32Array(N));
-  for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){const i=x*ns+t,a=A0[i],b=(lens(x,t)?AVO.lensK:AVO.bgK)*a;
-    for(let k=0;k<3;k++)stk[k][i]=a+b*sin2[k]+AVO.noise*clip*rnd()*2}
-  /* least squares fit: stack(theta) = I + G sin^2(theta) */
-  let sx=0,sxx=0;for(const v of sin2){sx+=v;sxx+=v*v}const den=3*sxx-sx*sx;
+/* ===== Stage 3: AVO / DHI checks. Real angle stacks (near, mid, far, ultra-far) if loaded, otherwise SYNTHETIC stacks modelled from the post-stack section ===== */
+const AVO={slots:[{label:'Near',ang:5},{label:'Mid',ang:20},{label:'Far',ang:35},{label:'Ultra-far',ang:45}],bgK:0.15,lensK:1.5,noise:0.05,err:''};
+function avoCompute(list,synthetic){
+  /* list: [{d:Float32Array,ang}] sorted by angle */
+  const nx=S.sec.nx,ns=S.segy.ns,N=nx*ns,K=list.length;
+  const lens=(x,t)=>synthetic&&x>=Math.round(nx*0.18)&&x<=Math.round(nx*0.42)&&t>=Math.round(ns*0.50)&&t<=Math.round(ns*0.60);
+  const clip=clipOf(list[0].d);
+  const sin2=list.map(q=>Math.pow(Math.sin(q.ang*Math.PI/180),2));
+  const stk=list.map(q=>q.d);
+  /* least squares fit: stack(theta) = I + G sin^2(theta) over the K stacks */
+  let sx=0,sxx=0;for(const v of sin2){sx+=v;sxx+=v*v}const den=K*sxx-sx*sx;
   const I=new Float32Array(N),G=new Float32Array(N),env=new Float32Array(N);
-  const hh=hilb(stk[2],nx,ns);
-  for(let i=0;i<N;i++){let sy=0,sxy=0;for(let k=0;k<3;k++){sy+=stk[k][i];sxy+=sin2[k]*stk[k][i]}
-    G[i]=(3*sxy-sx*sy)/den;I[i]=(sy-G[i]*sx)/3;env[i]=Math.hypot(stk[2][i],hh[i])}
-  /* classes: 0 none, 1 I (I>0,G<0), 2 II (|I| small), 3 III (I<0,G<0), 4 IV (I<0,G>0) ; only where the gradient is strong relative to the intercept */
+  const far=stk[K-1],hh=hilb(far,nx,ns);
+  for(let i=0;i<N;i++){let sy=0,sxy=0;for(let k=0;k<K;k++){sy+=stk[k][i];sxy+=sin2[k]*stk[k][i]}
+    G[i]=(K*sxy-sx*sy)/den;I[i]=(sy-G[i]*sx)/K;env[i]=Math.hypot(far[i],hh[i])}
   const cls=new Uint8Array(N),bright=new Uint8Array(N),flat=new Uint8Array(N);
   const thrA=0.3*clip;let me=0;for(let i=0;i<N;i++)me+=env[i];me/=N;
   for(let i=0;i<N;i++){const a=I[i],g=G[i];if(Math.abs(g)<0.6*Math.abs(a)&&Math.abs(a)>=thrA)continue;
     if(Math.abs(a)<thrA){if(Math.abs(g)>0.5*clip)cls[i]=2}
     else if(a>0&&g<0)cls[i]=1;else if(a<0&&g<0)cls[i]=3;else if(a<0&&g>0)cls[i]=4}
   for(let i=0;i<N;i++)if(env[i]>2.2*me&&cls[i])bright[i]=1;
-  /* flat spot heuristic: a bright sample whose local dip is ~0 and stays ~0 and bright for >= 10 neighbouring traces */
   const F=dipField(stk[0],nx,ns);
   for(let t=0;t<ns;t++){let run=0;for(let x=0;x<=nx;x++){const ok=x<nx&&bright[x*ns+t]&&F.dip[x*ns+t]===0;if(ok)run++;else{if(run>=10)for(let q=x-run;q<x;q++)flat[q*ns+t]=1;run=0}}}
-  return {nx,ns,clip,stk,I,G,env,cls,bright,flat,lens,me};
+  return {nx,ns,clip,stk,I,G,env,cls,bright,flat,lens,me,K};
 }
-function avoShow(){
+function avoSynth(){
+  const nx=S.sec.nx,ns=S.segy.ns,N=nx*ns,A0=S.sec.data,clip=clipOf(A0);
+  const lens=(x,t)=>x>=Math.round(nx*0.18)&&x<=Math.round(nx*0.42)&&t>=Math.round(ns*0.50)&&t<=Math.round(ns*0.60);
+  let seed=12345;const rnd=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296-0.5};
+  return AVO.slots.map(sl=>{const s2=Math.pow(Math.sin(sl.ang*Math.PI/180),2),d=new Float32Array(N);
+    for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){const i=x*ns+t,a=A0[i],b=(lens(x,t)?AVO.lensK:AVO.bgK)*a;d[i]=a+b*s2+AVO.noise*clip*rnd()*2}
+    return {d,ang:sl.ang,label:sl.label}});
+}
+async function avoSetStack(i,file){
+  const sl=AVO.slots[i];AVO.err='';
+  if(!file){sl.seg=null;sl.name='';return}
+  try{const sg=new Segy(file);await sg.init(+$('byteIL').value,+$('byteXL').value);const m=S.segy;
+    if(sg.ns!==m.ns||sg.nIL!==m.nIL||sg.nXL!==m.nXL||sg.il0!==m.il0||sg.xl0!==m.xl0||Math.abs(sg.dt-m.dt)>1e-6)throw new Error('geometry differs from the loaded cube (samples, inlines, crosslines, first line numbers or sample rate)');
+    sl.seg=sg;sl.name=file.name}
+  catch(e){sl.seg=null;sl.name='';AVO.err=sl.label+': '+e.message}
+}
+async function avoShow(){
   if(!S.sec||!S.segy){return}
-  const R=avoCompute(),{nx,ns,clip,stk,I,G,cls,bright,flat}=R;
+  const loaded=[];
+  for(const sl of AVO.slots)if(sl.seg){try{const sec=await sl.seg.section(S.type,S.k);if(sec.data.length!==S.sec.data.length)throw new Error('section size differs');loaded.push({d:sec.data,ang:sl.ang,label:sl.label,name:sl.name})}catch(e){AVO.err=sl.label+': '+e.message}}
+  let real=loaded.length>=2,list;
+  if(real){list=loaded.slice().sort((a,b)=>a.ang-b.ang);if(new Set(list.map(q=>q.ang)).size<2){AVO.err='Need at least 2 different angles';real=false}}
+  if(!real)list=avoSynth();
+  list=list.slice().sort((a,b)=>a.ang-b.ang);
+  const R=avoCompute(list,!real),{nx,ns,clip,stk,I,G,cls,bright,flat,K}=R;
   let ov=document.getElementById('avoOv');if(ov)ov.remove();
   ov=document.createElement('div');ov.id='avoOv';ov.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:50;background:#14181e;overflow:auto;color:#e8edf2;font:13px sans-serif';
   const Wc=Math.max(300,Math.floor((innerWidth-60)/3)),Hc=Math.round(Wc*0.8);
   const cnt=[0,0,0,0,0];for(let i=0;i<cls.length;i++)cnt[cls[i]]++;let nb=0,nf=0;for(let i=0;i<cls.length;i++){nb+=bright[i];nf+=flat[i]}
-  ov.innerHTML='<div style="padding:8px 12px;background:#5a3b00;color:#fff;font-weight:bold">SYNTHETIC DATA: this cube is post-stack, so near/mid/far stacks ('+AVO.ang.join('/')+' deg) are modelled from the section amplitudes with an assumed gradient (background G = '+AVO.bgK+' x I, lens G = '+AVO.lensK+' x I, 5% noise). Results show how the checks behave, not real AVO.</div><div style="padding:6px 12px"><button id="avoClose">Close</button> Inline '+ilNum(S.k)+'. Counts: class I '+cnt[1]+', II '+cnt[2]+', III '+cnt[3]+', IV '+cnt[4]+' samples; bright spots '+nb+'; flat-spot candidates '+nf+'. Heuristic flags, not proof of hydrocarbons.</div><div id="avoGrid" style="display:grid;grid-template-columns:repeat(3,'+Wc+'px);gap:10px;padding:0 12px 12px"></div>';
+  const angs=list.map(q=>q.ang).join('/');
+  const banner=real?'<div id="avoBanner" style="padding:8px 12px;background:#0b4f3a;color:#fff;font-weight:bold">REAL ANGLE STACKS: '+list.map(q=>(q.label+' '+q.ang+' deg ('+q.name+')')).join(', ')+'. Intercept and gradient fitted by least squares on sin^2(angle) with '+K+' stacks. Angles are the values you entered.</div>':'<div id="avoBanner" style="padding:8px 12px;background:#5a3b00;color:#fff;font-weight:bold">SYNTHETIC DATA: the cube is post-stack, so stacks ('+angs+' deg) are modelled from the section amplitudes with an assumed gradient (background G = '+AVO.bgK+' x I, lens G = '+AVO.lensK+' x I, 5% noise). Load at least 2 real angle stacks below to replace this. Results show how the checks behave, not real AVO.</div>';
+  let ctl='<div style="padding:6px 12px;display:grid;grid-template-columns:repeat(4,minmax(200px,1fr));gap:8px">';
+  AVO.slots.forEach((sl,i)=>{ctl+='<div style="border:1px solid #445;padding:6px;border-radius:4px"><b>'+sl.label+' stack</b><br>Angle (deg) <input type="number" min="0" max="90" step="1" value="'+sl.ang+'" data-ang="'+i+'" style="width:60px"> <button data-clr="'+i+'">Clear</button><br><input type="file" data-file="'+i+'" style="width:100%"><div style="font-size:12px;color:#b8c2cc">'+(sl.seg?'Loaded: '+sl.name:'Not loaded')+'</div></div>'});
+  ctl+='</div>';
+  ov.innerHTML=banner+(AVO.err?'<div style="padding:6px 12px;background:#6b1f1f;color:#fff">'+AVO.err.replace(/</g,'&lt;')+'</div>':'')+ctl+'<div style="padding:6px 12px"><button id="avoClose">Close</button> Inline '+ilNum(S.k)+'. '+(real?'Real':'Synthetic')+' data, '+K+' stacks. Counts: class I '+cnt[1]+', II '+cnt[2]+', III '+cnt[3]+', IV '+cnt[4]+' samples; bright spots '+nb+'; flat-spot candidates '+nf+'. Heuristic flags, not proof of hydrocarbons.</div><div id="avoGrid" style="display:grid;grid-template-columns:repeat(3,'+Wc+'px);gap:10px;padding:0 12px 12px"></div>';
   document.body.appendChild(ov);document.getElementById('avoClose').onclick=()=>ov.remove();
+  ov.querySelectorAll('[data-ang]').forEach(e=>e.onchange=()=>{AVO.slots[+e.dataset.ang].ang=Math.max(0,Math.min(90,+e.value||0));avoShow()});
+  ov.querySelectorAll('[data-clr]').forEach(e=>e.onclick=async()=>{await avoSetStack(+e.dataset.clr,null);avoShow()});
+  ov.querySelectorAll('[data-file]').forEach(e=>e.onchange=async()=>{if(e.files[0]){await avoSetStack(+e.dataset.file,e.files[0]);avoShow()}});
   const grid=document.getElementById('avoGrid');
   const panel=(title,draw,note)=>{const d=document.createElement('div');d.innerHTML='<div style="font-weight:bold;margin:4px 0">'+title+'</div>';const c=document.createElement('canvas');c.width=Wc;c.height=Hc;c.style.cssText='position:static;display:block;width:'+Wc+'px;height:'+Hc+'px;background:#0b0e12';d.appendChild(c);if(note){const n=document.createElement('div');n.style.cssText='font-size:12px;color:#b8c2cc;margin-top:2px';n.textContent=note;d.appendChild(n)}grid.appendChild(d);draw(c.getContext('2d'),c)};
   const toC=(g,cv2)=>{g.imageSmoothingEnabled=false;g.drawImage(cv2,0,0,Wc,Hc)};
   const gray=(arr)=>imgFromData(nx,ns,(x,t)=>arr[x*ns+t],clip);
-  const lensBox=g=>{g.strokeStyle='#fff';g.setLineDash([5,3]);g.lineWidth=1.5;const x0=R.nx*0.18/R.nx*Wc,x1=(R.nx*0.42+1)/R.nx*Wc,y0=ns*0.50/ns*Hc,y1=ns*0.60/ns*Hc;g.strokeRect(x0,y0,x1-x0,y1-y0);g.setLineDash([]);g.fillStyle='#fff';g.font='11px sans-serif';g.fillText('modelled lens',x0+2,y0-3)};
-  panel('1  Near stack ('+AVO.ang[0]+' deg), synthetic',g=>{toC(g,gray(stk[0]));lensBox(g)});
-  panel('2  Far stack ('+AVO.ang[2]+' deg), synthetic',g=>{toC(g,gray(stk[2]));lensBox(g)},'Amplitude grows with angle inside the lens (dashed box), the AVO effect that was put in.');
+  const lensBox=g=>{if(real)return;g.strokeStyle='#fff';g.setLineDash([5,3]);g.lineWidth=1.5;const x0=0.18*Wc,x1=(0.42*nx+1)/nx*Wc,y0=0.50*Hc,y1=0.60*Hc;g.strokeRect(x0,y0,x1-x0,y1-y0);g.setLineDash([]);g.fillStyle='#fff';g.font='11px sans-serif';g.fillText('modelled lens',x0+2,y0-3)};
+  const tag=real?'':', synthetic';
+  panel('1  Smallest-angle stack ('+list[0].ang+' deg'+(list[0].name?', '+list[0].name:'')+')'+tag,g=>{toC(g,gray(stk[0]));lensBox(g)});
+  panel('2  Largest-angle stack ('+list[K-1].ang+' deg'+(list[K-1].name?', '+list[K-1].name:'')+')'+tag,g=>{toC(g,gray(stk[K-1]));lensBox(g)},real?'Compare amplitude change between panels 1 and 2 (AVO effect).':'Amplitude grows with angle inside the lens (dashed box), the AVO effect that was put in.');
   panel('3  Intercept x Gradient product',(g)=>{const c=document.createElement('canvas');c.width=nx;c.height=ns;const q=c.getContext('2d'),im=q.createImageData(nx,ns);const pk=clip*clip*0.6;
     for(let y=0;y<ns;y++)for(let x=0;x<nx;x++){const i=x*ns+y,v=Math.max(-1,Math.min(1,I[i]*G[i]/pk)),o=(y*nx+x)*4,m=Math.abs(v);
       if(v>=0){im.data[o]=255;im.data[o+1]=255-Math.round(110*m);im.data[o+2]=255-Math.round(255*m)}else{im.data[o]=255-Math.round(255*m);im.data[o+1]=255-Math.round(140*m);im.data[o+2]=255}im.data[o+3]=255}
     q.putImageData(im,0,0);toC(g,c);lensBox(g)},'Orange: I and G same sign. Blue: opposite sign. White: near zero.');
-  const CC=['#000','#0072B2','#009E73','#D55E00','#CC79A7'],CN=['','Class I','Class II','Class III','Class IV'];
+  const CC=['#000','#0072B2','#009E73','#D55E00','#CC79A7'];
   panel('4  AVO class map (colour + hatch pattern)',(g)=>{const c=document.createElement('canvas');c.width=nx;c.height=ns;const q=c.getContext('2d'),im=q.createImageData(nx,ns);
     const rgb=CC.map(h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)]);
     for(let y=0;y<ns;y++)for(let x=0;x<nx;x++){const i=x*ns+y,k=cls[i],o=(y*nx+x)*4;let col=[20,24,30];
@@ -1210,19 +1238,21 @@ function avoShow(){
       im.data[o]=col[0];im.data[o+1]=col[1];im.data[o+2]=col[2];im.data[o+3]=255}
     q.putImageData(im,0,0);toC(g,c);lensBox(g)},'Class I: horizontal lines. II: vertical lines. III: diagonal. IV: dots. Only samples with a strong gradient are classed.');
   panel('5  Flags: bright spot, flat-spot candidate',(g)=>{const c=document.createElement('canvas');c.width=nx;c.height=ns;const q=c.getContext('2d'),im=q.createImageData(nx,ns);
-    for(let y=0;y<ns;y++)for(let x=0;x<nx;x++){const i=x*ns+y,o=(y*nx+x)*4;let v=Math.max(0,Math.min(255,128+stk[2][i]/clip*90));let col=[v,v,v];
+    for(let y=0;y<ns;y++)for(let x=0;x<nx;x++){const i=x*ns+y,o=(y*nx+x)*4;let v=Math.max(0,Math.min(255,128+stk[K-1][i]/clip*90));let col=[v,v,v];
       if(flat[i])col=[240,228,66];else if(bright[i])col=((x+y)%2)?[0,114,178]:[255,255,255];
       im.data[o]=col[0];im.data[o+1]=col[1];im.data[o+2]=col[2];im.data[o+3]=255}
     q.putImageData(im,0,0);toC(g,c);lensBox(g)},'Bright spot (blue/white checker): strong far-stack envelope on an AVO-classed sample. Flat spot (solid yellow): bright, zero dip for 10+ traces. Both are heuristics.');
   panel('6  Intercept vs Gradient crossplot',(g)=>{g.fillStyle='#0b0e12';g.fillRect(0,0,Wc,Hc);const m=clip*1.2,cx=Wc/2,cy=Hc/2;
     g.strokeStyle='#667';g.lineWidth=1;g.beginPath();g.moveTo(0,cy);g.lineTo(Wc,cy);g.moveTo(cx,0);g.lineTo(cx,Hc);g.stroke();
-    const gm=m*1.6;for(let i=0;i<I.length;i+=2){const px=cx+I[i]/m*(Wc/2),py=cy-G[i]/gm*(Hc/2);if(px<0||px>=Wc||py<0||py>=Hc)continue;const k=cls[i];g.fillStyle=k?CC[k]:'#8a94a0';const inL=R.lens(Math.floor(i/ns),i%ns);if(k||i%6===0)g.fillRect(px,py,k?2:1,k?2:1)}
+    const gm=m*1.6;for(let i=0;i<I.length;i+=2){const px=cx+I[i]/m*(Wc/2),py=cy-G[i]/gm*(Hc/2);if(px<0||px>=Wc||py<0||py>=Hc)continue;const k=cls[i];g.fillStyle=k?CC[k]:'#8a94a0';if(k||i%6===0)g.fillRect(px,py,k?2:1,k?2:1)}
     g.fillStyle='#fff';g.font='12px sans-serif';g.fillText('Intercept I  (right = positive)',Wc-190,cy-4);g.fillText('Gradient G (up = positive)',cx+4,12);
     g.fillText('I+ G-  Class I',Wc-110,Hc-8);g.fillText('I- G-  Class III',8,Hc-8);g.fillText('I- G+  Class IV',8,24);g.fillText('I+ G+  normal',Wc-110,24)},'Grey: unclassed samples (background trend). Coloured points: classed samples, colours as in panel 4. Quadrants are labelled.');
+  window.AVOINFO={real,K,cnt,nb,nf,angs};
 }
 $('avoBtn').onclick=avoShow;
 /* test hook for automated screenshots: #demo[,xl][,picks][,map][,3d] */
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
+  window.addEventListener('unhandledrejection',e=>{document.title='ERR '+(e.reason&&e.reason.message||e.reason)});
   await loadFile(makeDemoSegy());
   const s=S.segy;
   for(const a of ['spf','dom','rgb','env','rms','sim','ifr','phs','cph','swt','rai','edg','agc','bp','ssm','med','dip','crv'])if(h.replace('#','').split(',').includes(a)){S.attr=a;$('attr').value=a}
@@ -1251,7 +1281,16 @@ $('avoBtn').onclick=avoShow;
   if(h.includes('srgb')){S.bg='srgb';$('mapBg').value='srgb'}
   if(h.includes('map'))setView('map');
   if(h.includes('3d')){S.cam.az=-0.7;S.cam.el=0.55;setView('3d')}
-  if(h.includes('avo')){await showSection(true);avoShow();window.AVOOK=1}
+  if(h.includes('avoreal')){await showSection(true);
+    /* generated test files: real SEG-Y bytes built from the demo cube, amplitude scaled per angle (lens x(1+1.5 sin2), background x(1+0.15 sin2)) with independent noise */
+    const base=new Uint8Array(await makeDemoSegy().arrayBuffer());const m=S.segy;const tsz=240+m.ns*4;
+    const mk=(ang,seed0)=>{const b=base.slice();const dv=new DataView(b.buffer);let sd=seed0;const rnd=()=>{sd=(sd*1664525+1013904223)>>>0;return sd/4294967296-0.5};const s2=Math.pow(Math.sin(ang*Math.PI/180),2);
+      for(let i=0;i<m.nIL;i++)for(let j=0;j<m.nXL;j++){const o=3600+(i*m.nXL+j)*tsz;for(let t=0;t<m.ns;t++){const inL=j>=Math.round(m.nXL*0.18)&&j<=Math.round(m.nXL*0.42)&&t>=Math.round(m.ns*0.5)&&t<=Math.round(m.ns*0.6);const v=dv.getFloat32(o+240+t*4);dv.setFloat32(o+240+t*4,v*(1+(inL?1.5:0.15)*s2)+rnd()*40)}}
+      return new File([b],'test_angle_'+ang+'.sgy')};
+    const wanted=(h.match(/avoreal=([\d,]+)/)||[0,'5,20,35,45'])[1].split(',').map(Number);
+    for(let q=0;q<wanted.length;q++){AVO.slots[q].ang=wanted[q];await avoSetStack(q,mk(wanted[q],99+q))}
+    await avoShow();window.AVOOK=1}
+  if(h.includes('avo')&&!h.includes('avoreal')){await showSection(true);avoShow();window.AVOOK=1}
   if(h.includes('cmp3')){await showSection(true);const nx=S.sec.nx,ns=s.ns,raw=S.sec.data,sm=computeAttr('ssm',raw,nx,ns);
     const df=new Float32Array(raw.length);let lo=Infinity,hi=-Infinity,oor=0,mx=0;for(let i=0;i<raw.length;i++){if(raw[i]<lo)lo=raw[i];if(raw[i]>hi)hi=raw[i]}
     for(let i=0;i<raw.length;i++){df[i]=sm[i]-raw[i];if(sm[i]<lo||sm[i]>hi)oor++;mx=Math.max(mx,Math.abs(df[i]))}
@@ -1268,7 +1307,7 @@ $('avoBtn').onclick=avoShow;
     q.font='13px sans-serif';q.fillText('Inline '+ilNum(S.k)+', demo synthetic cube. Fault near crossline index '+fx+'. Diff scale: blue negative, white 0, orange positive, full colour = +-clip of the section. Mean |diff|: fault columns '+(fs/fc).toFixed(1)+', elsewhere '+(os/oc).toFixed(1)+'. Samples outside input range: '+oor+'.',4,Hh+52);
     window.CMPSTAT={faultMean:fs/fc,otherMean:os/oc,oor,maxdiff:mx,clip};}
   await refreshView();
-  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'');
+  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'');
 })();
 </script>
 </body>
