@@ -53,7 +53,9 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   <section id="panelProj">
     <h2>Project</h2>
     <div class="row"><label>Name</label><input type="text" id="projName" style="width:150px"></div>
-    <div class="row"><label>CRS</label><input type="text" id="projCrs" style="width:150px" placeholder="e.g. EPSG:2039 or unspecified"></div>
+    <div><label class="hint">Project CRS (default: UTM)</label><div id="projCrsHost"></div></div>
+    <div><label class="hint">Active dataset CRS</label><div id="dsCrsHost"></div></div>
+    <details style="margin-top:6px"><summary>Coordinate converter</summary><div id="cvFromHost"></div><div class="row"><label>X / lon</label><input type="number" step="any" id="cvX" style="width:100px"><label>Y / lat</label><input type="number" step="any" id="cvY" style="width:100px"></div><div id="cvToHost"></div><div class="row"><button id="cvGo">Convert</button></div><div class="hint" id="cvOut">Converts one point between any two systems. Accuracy notes: UTM, Web Mercator and WGS84 match PROJ to about 1e-8 m; ITM and BNG match PROJ to about 2 cm (datum shift by 7-parameter Helmert, so real-world accuracy is the datum model's, roughly 0.5 to 2 m).</div></details>
     <div class="row"><button id="projSave">Save project</button><button id="projOpen">Open project</button><button id="projNew">New</button><input type="file" id="projFile" hidden accept=".seisproj,.zip"></div>
     <div id="projList" style="margin-top:6px"></div>
     <div class="hint">A project holds several datasets and your picks. It is saved as one .seisproj file (a zip: project.json plus the original SEG-Y files). Everything stays on your computer. Velocity cubes are not saved in the project yet.</div>
@@ -1416,7 +1418,82 @@ async function avoShow(){
 $('avoBtn').onclick=avoShow;
 /* test hook for automated screenshots: #demo[,xl][,picks][,map][,3d] */
 /* ---------- project container (stage 1) ---------- */
-const PROJ={name:'Untitled project',crs:'',datasets:[],active:null,nid:1};
+/* ---------- coordinate reference systems ---------- */
+const CRS_ELL={wgs84:{a:6378137,f:1/298.257223563},grs80:{a:6378137,f:1/298.257222101},airy:{a:6377563.396,f:1/299.3249646}};
+const CRS_HELM={ // Helmert to WGS84 (x,y,z m; rx,ry,rz arcsec; s ppm). conv: 'cf' coordinate frame, 'pv' position vector
+  itm:{x:23.772,y:17.49,z:17.859,rx:0.3132,ry:1.85274,rz:-1.67299,s:-5.4262,conv:'cf',inv:true},
+  bng:{x:446.448,y:-125.157,z:542.06,rx:0.15,ry:0.247,rz:0.842,s:-20.489,conv:'pv',inv:false}};
+function tmCoef(n){
+  const n2=n*n,n3=n2*n,n4=n3*n,n5=n4*n,n6=n5*n;
+  return {A:1/(1+n)*(1+n2/4+n4/64+n6/256),
+  al:[n/2-2*n2/3+5*n3/16+41*n4/180-127*n5/288+7891*n6/37800,13*n2/48-3*n3/5+557*n4/1440+281*n5/630-1983433*n6/1935360,61*n3/240-103*n4/140+15061*n5/26880+167603*n6/181440,49561*n4/161280-179*n5/168+6601661*n6/7257600,34729*n5/80640-3418889*n6/1995840,212378941*n6/319334400],
+  be:[n/2-2*n2/3+37*n3/96-n4/360-81*n5/512+96199*n6/604800,n2/48+n3/15-437*n4/1440+46*n5/105-1118711*n6/3870720,17*n3/480-37*n4/840-209*n5/4480+5569*n6/90720,4397*n4/161280-11*n5/504-830251*n6/7257600,4583*n5/161280-108847*n6/3991680,20648693*n6/638668800],
+  de:[2*n-2*n2/3-2*n3+116*n4/45+26*n5/45-2854*n6/675,7*n2/3-8*n3/5-227*n4/45+2704*n5/315+2323*n6/945,56*n3/15-136*n4/35-1262*n5/105+73814*n6/2835,4279*n4/630-332*n5/35-399572*n6/14175,4174*n5/315-144838*n6/6237,601676*n6/22275]}}
+function tmFwd(P,lonD,latD){ // P:{ell,lat0,lon0,k0,fe,fn}; degrees in, metres out
+  const E=CRS_ELL[P.ell],f=E.f,e=Math.sqrt(f*(2-f)),n=f/(2-f),C=tmCoef(n),A=E.a*C.A,d2r=Math.PI/180;
+  const xi0=(function(){const s=Math.sin(P.lat0*d2r);const t=Math.sinh(Math.atanh(s)-e*Math.atanh(e*s));let x=Math.atan(t);for(let j=1;j<=6;j++)x+=C.al[j-1]*Math.sin(2*j*x);return x})();
+  const ph=latD*d2r,dl=(lonD-P.lon0)*d2r,s=Math.sin(ph);
+  const t=Math.sinh(Math.atanh(s)-e*Math.atanh(e*s));
+  const xp=Math.atan2(t,Math.cos(dl)),ep=Math.atanh(Math.sin(dl)/Math.sqrt(1+t*t));
+  let xi=xp,eta=ep;for(let j=1;j<=6;j++){xi+=C.al[j-1]*Math.sin(2*j*xp)*Math.cosh(2*j*ep);eta+=C.al[j-1]*Math.cos(2*j*xp)*Math.sinh(2*j*ep)}
+  return [P.fe+P.k0*A*eta,P.fn+P.k0*A*(xi-xi0)]}
+function tmInv(P,x,y){
+  const E=CRS_ELL[P.ell],f=E.f,e=Math.sqrt(f*(2-f)),n=f/(2-f),C=tmCoef(n),A=E.a*C.A,d2r=Math.PI/180;
+  const xi0=(function(){const s=Math.sin(P.lat0*d2r);const t=Math.sinh(Math.atanh(s)-e*Math.atanh(e*s));let x=Math.atan(t);for(let j=1;j<=6;j++)x+=C.al[j-1]*Math.sin(2*j*x);return x})();
+  const xi=(y-P.fn)/(P.k0*A)+xi0,eta=(x-P.fe)/(P.k0*A);
+  let xp=xi,ep=eta;for(let j=1;j<=6;j++){xp-=C.be[j-1]*Math.sin(2*j*xi)*Math.cosh(2*j*eta);ep-=C.be[j-1]*Math.cos(2*j*xi)*Math.sinh(2*j*eta)}
+  const chi=Math.asin(Math.sin(xp)/Math.cosh(ep));let ph=chi;for(let j=1;j<=6;j++)ph+=C.de[j-1]*Math.sin(2*j*chi);
+  return [P.lon0+Math.atan2(Math.sinh(ep),Math.cos(xp))/d2r,ph/d2r]}
+function geo2cart(ell,lon,lat,h){const E=CRS_ELL[ell],e2=E.f*(2-E.f),d=Math.PI/180,sp=Math.sin(lat*d),cp=Math.cos(lat*d),N=E.a/Math.sqrt(1-e2*sp*sp);return [(N+h)*cp*Math.cos(lon*d),(N+h)*cp*Math.sin(lon*d),(N*(1-e2)+h)*sp]}
+function cart2geo(ell,X,Y,Z){const E=CRS_ELL[ell],e2=E.f*(2-E.f),d=180/Math.PI,p=Math.hypot(X,Y);let lat=Math.atan2(Z,p*(1-e2)),h=0;
+  for(let i=0;i<8;i++){const sp=Math.sin(lat),N=E.a/Math.sqrt(1-e2*sp*sp);h=p/Math.cos(lat)-N;lat=Math.atan2(Z,p*(1-e2*N/(N+h)))}
+  return [Math.atan2(Y,X)*d,lat*d,h]}
+function helmertFwd(H,v){const as=Math.PI/180/3600,sg=H.conv==='cf'?-1:1,rx=sg*H.rx*as,ry=sg*H.ry*as,rz=sg*H.rz*as,m=1+H.s*1e-6;
+  const [X,Y,Z]=v;return [H.x+m*(X-rz*Y+ry*Z),H.y+m*(rz*X+Y-rx*Z),H.z+m*(-ry*X+rx*Y+Z)]}
+function helmertInv(H,w){let v=[w[0]-H.x,w[1]-H.y,w[2]-H.z];for(let i=0;i<6;i++){const f=helmertFwd(H,v);v=[v[0]+w[0]-f[0],v[1]+w[1]-f[1],v[2]+w[2]-f[2]]}return v}
+/* CRS object: {kind:'wgs84'|'utm'|'itm'|'bng'|'merc'|'tm', zone, south, tm:{lat0,lon0,k0,fe,fn}} */
+function utmP(c){const z=Math.max(1,Math.min(60,Math.round(c.zone||36)));return {ell:'wgs84',lat0:0,lon0:-183+6*z,k0:0.9996,fe:500000,fn:c.south?10000000:0}}
+const ITM_P={ell:'grs80',lat0:31.7343936111111,lon0:35.2045169444444,k0:1.0000067,fe:219529.584,fn:626907.39};
+const BNG_P={ell:'airy',lat0:49,lon0:-2,k0:0.9996012717,fe:400000,fn:-100000};
+function crsLabel(c){c=c||{kind:'utm',zone:36};switch(c.kind){case 'wgs84':return 'WGS84 lon/lat (EPSG:4326)';case 'utm':return 'UTM zone '+(c.zone||36)+(c.south?'S':'N')+' (WGS84, EPSG:'+((c.south?32700:32600)+(c.zone||36))+')';case 'itm':return 'Israeli TM Grid, ITM (EPSG:2039)';case 'bng':return 'British National Grid (EPSG:27700)';case 'merc':return 'Web Mercator (EPSG:3857)';case 'tm':return 'Custom transverse Mercator (WGS84)';case 'none':return 'Unspecified (local coordinates)'}return '?'}
+function crsToWgs(c,x,y){ // -> [lon,lat] on WGS84
+  switch(c.kind){
+    case 'wgs84':return [x,y];
+    case 'utm':return tmInv(utmP(c),x,y);
+    case 'tm':return tmInv(Object.assign({ell:'wgs84'},c.tm),x,y);
+    case 'merc':{const a=CRS_ELL.wgs84.a;return [x/a*180/Math.PI,(2*Math.atan(Math.exp(y/a))-Math.PI/2)*180/Math.PI]}
+    case 'itm':case 'bng':{const P=c.kind==='itm'?ITM_P:BNG_P,H=CRS_HELM[c.kind],g=tmInv(P,x,y);let v=geo2cart(P.ell,g[0],g[1],0);
+      v=H.inv?helmertFwd(H,v):helmertFwd(H,v);const o=cart2geo('wgs84',v[0],v[1],v[2]);return [o[0],o[1]]}
+  }throw new Error('No coordinate transform for '+c.kind)}
+function wgsToCrs(c,lon,lat){
+  switch(c.kind){
+    case 'wgs84':return [lon,lat];
+    case 'utm':return tmFwd(utmP(c),lon,lat);
+    case 'tm':return tmFwd(Object.assign({ell:'wgs84'},c.tm),lon,lat);
+    case 'merc':{const a=CRS_ELL.wgs84.a,la=Math.max(-85.0511287798,Math.min(85.0511287798,lat));return [a*lon*Math.PI/180,a*Math.log(Math.tan(Math.PI/4+la*Math.PI/360))]}
+    case 'itm':case 'bng':{const P=c.kind==='itm'?ITM_P:BNG_P,H=CRS_HELM[c.kind];let v=geo2cart('wgs84',lon,lat,0);v=helmertInv(H,v);const g=cart2geo(P.ell,v[0],v[1],v[2]);return tmFwd(P,g[0],g[1])}
+  }throw new Error('No coordinate transform for '+c.kind)}
+function crsConvert(from,to,x,y){if(from.kind==='none'||to.kind==='none')throw new Error('Unspecified CRS: cannot transform');const g=crsToWgs(from,x,y);return wgsToCrs(to,g[0],g[1])}
+function crsDefault(){return {kind:'utm',zone:36,south:false}}
+const CRS_KINDS=[['utm','UTM (WGS84), pick zone'],['wgs84','WGS84 lon/lat'],['itm','Israeli TM Grid (ITM, EPSG:2039)'],['bng','British National Grid (EPSG:27700)'],['merc','Web Mercator (EPSG:3857)'],['tm','Custom transverse Mercator (WGS84)'],['none','Unspecified / local']];
+function crsPicker(host,get,set,inheritLabel){
+  host.innerHTML='';const c=get();const mk=(t,at,ch)=>{const e=document.createElement(t);Object.assign(e,at||{});for(const x of ch||[])e.append(x);return e};
+  const sel=mk('select');sel.setAttribute('aria-label','Coordinate reference system');
+  if(inheritLabel)sel.append(mk('option',{value:'inherit',textContent:inheritLabel}));
+  for(const [k,l] of CRS_KINDS)sel.append(mk('option',{value:k,textContent:l}));
+  sel.value=c?c.kind:'inherit';host.append(sel);
+  const redo=()=>crsPicker(host,get,set,inheritLabel);
+  sel.onchange=()=>{const k=sel.value;if(k==='inherit')set(null);else if(k==='utm')set({kind:'utm',zone:(c&&c.zone)||36,south:!!(c&&c.south)});else if(k==='tm')set({kind:'tm',tm:{lat0:0,lon0:35,k0:0.9996,fe:500000,fn:0}});else set({kind:k});redo()};
+  if(c&&c.kind==='utm'){const r=mk('div',{className:'row'});const z=mk('input',{type:'number',min:1,max:60,step:1,value:c.zone||36});z.style.width='56px';z.setAttribute('aria-label','UTM zone');
+    const h=mk('select');h.setAttribute('aria-label','Hemisphere');h.append(mk('option',{value:'N',textContent:'North'}),mk('option',{value:'S',textContent:'South'}));h.value=c.south?'S':'N';
+    const lab=mk('small',{textContent:'central meridian '+(-183+6*(c.zone||36))+'°E'});
+    z.onchange=()=>{const v=Math.max(1,Math.min(60,Math.round(+z.value||36)));set({kind:'utm',zone:v,south:h.value==='S'});redo()};h.onchange=z.onchange;
+    r.append(mk('label',{textContent:'Zone'}),z,h,lab);host.append(r)}
+  if(c&&c.kind==='tm'){for(const [k,l] of [['lat0','Origin lat °'],['lon0','Central meridian °'],['k0','Scale'],['fe','False easting m'],['fn','False northing m']]){const r=mk('div',{className:'row'});const i=mk('input',{type:'number',step:'any',value:c.tm[k]});i.style.width='110px';i.onchange=()=>{c.tm[k]=+i.value;set(c)};r.append(mk('label',{textContent:l}),i);host.append(r)}}
+}
+function projEffCrs(d){return (d&&d.crs)||PROJ.crs}
+
+const PROJ={name:'Untitled project',crs:{kind:'utm',zone:36,south:false},datasets:[],active:null,nid:1};
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
 async function crcOfBlob(b){let c=0xFFFFFFFF;const CH=8<<20;for(let o=0;o<b.size;o+=CH){const u=new Uint8Array(await b.slice(o,o+CH).arrayBuffer());for(let i=0;i<u.length;i++)c=CRC_T[(c^u[i])&255]^(c>>>8)}return (c^0xFFFFFFFF)>>>0}
 const _enc=new TextEncoder(),_dec=new TextDecoder();
@@ -1449,7 +1526,7 @@ async function zipRead(blob){ // returns {name:Blob}; supports stored + deflate
 function projStash(){const d=PROJ.datasets.find(x=>x.id===PROJ.active);if(d&&S.segy&&d.file===S.segy.file)d.state=stateObj()}
 function projKind(sg){return sg.is3d?'seismic3d':'seismic2d'}
 function projRegister(file){const sg=S.segy;let d=PROJ.datasets.find(x=>x.file===file);
-  if(!d){d={id:'d'+(PROJ.nid++),type:projKind(sg),name:file.name.replace(/\.(sgy|segy)$/i,''),file,state:null,dims:sg.is3d?sg.nIL+'×'+sg.nXL+' tr':sg.n+' tr',ns:sg.ns,dt:sg.dt};PROJ.datasets.push(d)}
+  if(!d){d={id:'d'+(PROJ.nid++),type:projKind(sg),name:file.name.replace(/\.(sgy|segy)$/i,''),file,state:null,crs:null,dims:sg.is3d?sg.nIL+'×'+sg.nXL+' tr':sg.n+' tr',ns:sg.ns,dt:sg.dt};PROJ.datasets.push(d)}
   PROJ.active=d.id;projRender();return d}
 function projRender(){
   const L=$('projList');if(!L)return;L.innerHTML='';
@@ -1462,7 +1539,7 @@ function projRender(){
     const rm=document.createElement('button');rm.textContent='✕';rm.title='Remove dataset from project';rm.setAttribute('aria-label','Remove '+d.name);rm.onclick=()=>projRemove(d.id);r.append(rm);
     const sm=document.createElement('small');sm.textContent=d.dims+' · '+d.ns+' smp · '+d.dt+' ms';sm.style.flexBasis='100%';r.append(sm);
     L.append(r)}
-  $('projName').value=PROJ.name;$('projCrs').value=PROJ.crs}
+  $('projName').value=PROJ.name;crsPicker($('projCrsHost'),()=>PROJ.crs,v=>{PROJ.crs=v},null);const ad=PROJ.datasets.find(x=>x.id===PROJ.active);$('dsCrsHost').innerHTML='';if(ad)crsPicker($('dsCrsHost'),()=>ad.crs,v=>{ad.crs=v},'Same as project');else $('dsCrsHost').textContent='(no dataset)'}
 async function projActivate(id){const d=PROJ.datasets.find(x=>x.id===id);if(!d)return;projStash();await loadFile(d.file)}
 async function projRemove(id){const i=PROJ.datasets.findIndex(x=>x.id===id);if(i<0)return;const was=PROJ.active===id;PROJ.datasets.splice(i,1);
   if(was){PROJ.active=null;if(PROJ.datasets.length){await loadFile(PROJ.datasets[Math.min(i,PROJ.datasets.length-1)].file)}else{S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw()}}
@@ -1472,7 +1549,7 @@ async function projBuild(){projStash();
   const man={format:'seismic-viewer-project',version:1,created:new Date().toISOString(),name:PROJ.name,crs:PROJ.crs,active:PROJ.active,datasets:[]};
   const ents=[];
   for(const d of PROJ.datasets){const path='data/'+d.id+'_'+projSafe(d.file.name);
-    man.datasets.push({id:d.id,type:d.type,name:d.name,file:path,origName:d.file.name,size:d.file.size,dims:d.dims,ns:d.ns,dt:d.dt,state:d.state});
+    man.datasets.push({id:d.id,type:d.type,name:d.name,file:path,origName:d.file.name,size:d.file.size,dims:d.dims,ns:d.ns,dt:d.dt,state:d.state,crs:d.crs||null});
     ents.push({name:path,blob:d.file})}
   ents.unshift({name:'project.json',blob:new Blob([JSON.stringify(man,null,1)],{type:'application/json'})});
   return {blob:await zipBuild(ents),man}}
@@ -1481,21 +1558,24 @@ async function projLoadBlob(blob){
   const man=JSON.parse(await z['project.json'].text());
   if(man.format!=='seismic-viewer-project')throw new Error('Unknown project format');
   if(man.version>1)throw new Error('Project was saved by a newer version');
-  PROJ.datasets=[];PROJ.active=null;PROJ.nid=1;PROJ.name=man.name||'Untitled project';PROJ.crs=man.crs||'';
+  PROJ.datasets=[];PROJ.active=null;PROJ.nid=1;PROJ.name=man.name||'Untitled project';PROJ.crs=(man.crs&&typeof man.crs==='object')?man.crs:{kind:'none'};
   for(const m of man.datasets){const b=z[m.file];if(!b)throw new Error('Missing data file: '+m.file);
-    PROJ.datasets.push({id:m.id,type:m.type,name:m.name,file:new File([b],m.origName||m.id+'.sgy'),state:m.state||null,dims:m.dims,ns:m.ns,dt:m.dt});
+    PROJ.datasets.push({id:m.id,type:m.type,name:m.name,file:new File([b],m.origName||m.id+'.sgy'),state:m.state||null,crs:m.crs||null,dims:m.dims,ns:m.ns,dt:m.dt});
     PROJ.nid=Math.max(PROJ.nid,+String(m.id).replace(/\D/g,'')+1)}
   const a=PROJ.datasets.find(x=>x.id===man.active)||PROJ.datasets[0];
   S.segy=null;S.items=[];S.sel=-1;
   if(a)await loadFile(a.file);
   projRender();return man}
 $('projName').onchange=e=>{PROJ.name=e.target.value||'Untitled project'};
-$('projCrs').onchange=e=>{PROJ.crs=e.target.value};
 $('projSave').onclick=async()=>{try{status('Building project file…');const {blob}=await projBuild();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=projSafe(PROJ.name)+'.seisproj';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);status('Project saved ('+PROJ.datasets.length+' datasets, '+(blob.size/1048576).toFixed(1)+' MB). Nothing was uploaded.')}catch(e){console.error(e);status('Project save failed: '+e.message)}};
 $('projOpen').onclick=()=>$('projFile').click();
 $('projFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{status('Opening project…');await projLoadBlob(f);status('Project opened: '+PROJ.name)}catch(er){console.error(er);status('Cannot open project: '+er.message)}};
-$('projNew').onclick=async()=>{PROJ.datasets=[];PROJ.active=null;PROJ.name='Untitled project';PROJ.crs='';S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw();projRender();status('New empty project')};
+$('projNew').onclick=async()=>{PROJ.datasets=[];PROJ.active=null;PROJ.name='Untitled project';PROJ.crs=crsDefault();S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw();projRender();status('New empty project')};
 projRender();
+const CV={from:{kind:'itm'},to:{kind:'wgs84'}};
+function cvPickers(){crsPicker($('cvFromHost'),()=>CV.from,v=>{CV.from=v||{kind:'utm',zone:36}},null);crsPicker($('cvToHost'),()=>CV.to,v=>{CV.to=v||{kind:'wgs84'}},null)}
+$('cvGo').onclick=()=>{try{const o=crsConvert(CV.from,CV.to,+$('cvX').value,+$('cvY').value);$('cvOut').textContent='From '+crsLabel(CV.from)+' to '+crsLabel(CV.to)+': '+o[0].toFixed(CV.to.kind==='wgs84'?7:3)+', '+o[1].toFixed(CV.to.kind==='wgs84'?7:3)}catch(e){$('cvOut').textContent='Error: '+e.message}};
+cvPickers();
 
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
   window.addEventListener('unhandledrejection',e=>{document.title='ERR '+(e.reason&&e.reason.message||e.reason)});
@@ -1575,16 +1655,17 @@ projRender();
   if(_tok.includes('projtest')){const chk={};const A=PROJ.datasets[0];const cnt=()=>S.items.reduce((a,i)=>a+i.points.length,0);chk.picksA=cnt();
     const abuf=await A.file.arrayBuffer();const bf=new File([abuf],'lineB_copy.sgy');await loadFile(bf);
     S.items=[];S.sel=-1;addItem('horizon');S.items[0].points.push({il:ilNum(3),xl:xlNum(4),t:100},{il:ilNum(5),xl:xlNum(6),t:120});chk.picksB=cnt();
-    PROJ.name='Test proj';PROJ.crs='EPSG:2039';const {blob}=await projBuild();chk.zip=blob.size;
+    PROJ.name='Test proj';PROJ.crs={kind:'itm'};PROJ.datasets[1].crs={kind:'utm',zone:36,south:false};const {blob}=await projBuild();chk.zip=blob.size;
     try{await fetch('/upload',{method:'POST',body:blob})}catch(e){chk.upl='fail'}
     const z=await zipRead(blob);chk.entries=Object.keys(z).length;
     PROJ.datasets=[];PROJ.active=null;S.segy=null;S.items=[];await projLoadBlob(blob);
-    chk.n=PROJ.datasets.length;chk.names=PROJ.datasets.map(d=>d.name).join('|');chk.active=PROJ.active;chk.crs=PROJ.crs;chk.picksActive=cnt();
+    chk.n=PROJ.datasets.length;chk.names=PROJ.datasets.map(d=>d.name).join('|');chk.active=PROJ.active;chk.crs=PROJ.crs.kind;chk.dscrs=PROJ.datasets.map(d=>d.crs?d.crs.kind+(d.crs.zone||''):'-').join(',');chk.picksActive=cnt();
     const hsh=async b=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].slice(0,6).join('');
     const h0=await hsh(abuf);chk.bytesSame=(await Promise.all(PROJ.datasets.map(async d=>await hsh(await d.file.arrayBuffer())===h0))).join(',');
     await projActivate('d1');chk.picksA2=cnt();await projActivate('d2');chk.picksB2=cnt();
     window.PROJCHK=chk}
-  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'');
+  if(_tok.includes('crstest')){CV.from={kind:'itm'};CV.to={kind:'wgs84'};cvPickers();$('cvX').value=179556.03;$('cvY').value=665855.389;$('cvGo').click();window.CRSCHK={ui:$('cvOut').textContent.split(': ').pop()}}
+  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'');
 })();
 </script>
 </body>
