@@ -84,7 +84,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   </section>
   <section id="panelMap" hidden>
     <h2>Map</h2>
-    <div class="row"><label>Background</label><select id="mapBg"><option value="hor">Selected horizon (time)</option><option value="slice">Time slice (amplitude)</option><option value="srgb">Time slice RGB blend (f1/f2/f3)</option><option value="hslice">Horizon slice (uses Attribute)</option><option value="none">None</option></select></div>
+    <div class="row"><label>Background</label><select id="mapBg"><option value="hor">Selected horizon (time)</option><option value="slice">Time slice (amplitude)</option><option value="srgb">Time slice RGB blend (f1/f2/f3)</option><option value="hslice">Horizon slice (uses Attribute)</option><option value="hdip">Selected horizon: dip (ms per trace)</option><option value="haz">Selected horizon: dip direction (degrees)</option><option value="hcurv">Selected horizon: mean curvature</option><option value="none">None</option></select></div>
     <div class="row"><label><input type="checkbox" id="mapGrid" checked> Inline / crossline grid</label></div>
     <div class="hint">Click the map to move the inline and crossline. Drag to pan, wheel to zoom. Horizon time map needs at least 3 picks on the selected horizon.</div>
   </section>
@@ -354,8 +354,8 @@ function dispData(){const f=flatInfo();if(!f)return S.sec.data;const {nx,data}=S
   for(let x=0;x<nx;x++){const sh=f.th[x]-f.T0;for(let t=0;t<ns;t++){const u=t+sh,u0=Math.floor(u),fr=u-u0;const a=u0>=0&&u0<ns?data[x*ns+u0]:0,b=u0+1>=0&&u0+1<ns?data[x*ns+u0+1]:0;out[x*ns+t]=a*(1-fr)+b*fr}}return out}
 const FIXED={sim:1,phs:1,cph:1,ifr:1,dom:1};
 /* PROC: signed, amplitude-like processed outputs. They display with the main palette and a bipolar -1..1 mapping, like amplitude. */
-const PROC={agc:1,bp:1,ssm:1,med:1};
-const PROCINFO={agc:'AGC: automatic gain control. Each sample is divided by the RMS amplitude in a window around it, so weak and strong zones show alike. Not for amplitude interpretation (AVO). Signed output, main palette.',bp:'Bandpass filter: keeps f1 to f3 Hz (set in Freq Hz), zero-phase FIR (Hamming window). Signed output, main palette.',ssm:'Structure-oriented smoothing: dip-steered median filter. It estimates local dip between neighbouring traces, smooths along the reflector, and skips neighbours whose local correlation is poor, and uses a neighbour only if its waveform matches the centre waveform (correlation >= 0.6 over a 13-sample window), so no value is taken across a fault, and the result is kept inside the input amplitude range. Signed output, main palette.',med:'Median filter 3 by 3 samples: removes isolated noise spikes, keeps steps. Signed output, main palette.'};
+const PROC={agc:1,bp:1,ssm:1,med:1,dip:1,crv:1};
+const PROCINFO={agc:'AGC: automatic gain control. Each sample is divided by the RMS amplitude in a window around it, so weak and strong zones show alike. Not for amplitude interpretation (AVO). Signed output, main palette.',bp:'Bandpass filter: keeps f1 to f3 Hz (set in Freq Hz), zero-phase FIR (Hamming window). Signed output, main palette.',ssm:'Structure-oriented smoothing: dip-steered median filter. It estimates local dip between neighbouring traces, smooths along the reflector, and skips neighbours whose local correlation is poor, and uses a neighbour only if its waveform matches the centre waveform (correlation >= 0.6 over a 13-sample window), so no value is taken across a fault, and the result is kept inside the input amplitude range. Signed output, main palette.',dip:'Apparent dip: local reflector slope along the section, from trace-to-trace correlation, averaged over 7 traces by 17 samples (about -3 to +3 samples per trace, signed). Positive means the event gets later (deeper) towards higher trace numbers. Main palette, signed.',crv:'Dip curvature: change of apparent dip from trace to trace (second derivative of the event shape). Marks bends and fault edges. Signed, main palette.',med:'Median filter 3 by 3 samples: removes isolated noise spikes, keeps steps. Signed output, main palette.'};
 function fval(id){return Math.max(2,Math.min(0.9/(2*S.segy.dt/1000),+$(id).value||30))}
 function morletMag(data,nx,ns,f){const dt=S.segy.dt/1000,sg=5/(2*Math.PI*f)/dt;const hw=Math.min(60,Math.ceil(3*sg));const kc=[],ks=[];for(let k=-hw;k<=hw;k++){const w=Math.exp(-k*k/(2*sg*sg)),ph=2*Math.PI*f*k*dt;kc.push(w*Math.cos(ph));ks.push(w*Math.sin(ph))}
   const out=new Float32Array(nx*ns);for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let re=0,im=0;for(let k=-hw;k<=hw;k++){const u=t+k;if(u<0||u>=ns)continue;const d=data[o+u];re+=d*kc[k+hw];im+=d*ks[k+hw]}out[o+t]=Math.hypot(re,im)/(hw+1)}}return out}
@@ -411,6 +411,10 @@ function computeAttr(kind,data,nx,ns){
         if(!(v>=lo&&v<=hi))v=data[o+t];
         out[o+t]=v}}
     return out}
+  if(kind==='dip'||kind==='crv'){const F=dipField(data,nx,ns),sd=new Float32Array(nx*ns);
+    /* confidence-weighted average of dip over +-3 traces and +-8 samples to suppress noise */
+    for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){let sw=0,sv=0;for(let dx=-3;dx<=3;dx++){const x2=x+dx;if(x2<0||x2>=nx)continue;for(let dt=-8;dt<=8;dt+=2){const u=t+dt;if(u<0||u>=ns)continue;const i=x2*ns+u,w=F.cf[i]*F.cf[i];sw+=w;sv+=w*F.dip[i]}}sd[x*ns+t]=sw>0?sv/sw:0}
+    if(kind==='dip'){out.set(sd)}else{for(let x=1;x<nx-1;x++)for(let t=0;t<ns;t++)out[x*ns+t]=(sd[(x+1)*ns+t]-sd[(x-1)*ns+t])/2}return out}
   if(kind==='med'){const buf=[];for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){buf.length=0;
     for(let dx=-1;dx<=1;dx++){const x2=x+dx;if(x2<0||x2>=nx)continue;const o2=x2*ns;
       for(let ddt=-1;ddt<=1;ddt++){const u=t+ddt;if(u<0||u>=ns)continue;buf.push(data[o2+u])}}
@@ -725,6 +729,13 @@ function drawMap(){
   let cbar=null;
   if((S.bg==='slice'||S.bg==='srgb')&&S.slice){const im=sliceImg();ctx.imageSmoothingEnabled=false;ctx.drawImage(im,v.ox,v.oy,w,h);ctx.imageSmoothingEnabled=true}
   else if(S.bg==='hslice'){if(S.hs){ctx.imageSmoothingEnabled=true;ctx.drawImage(S.hs.img,mX(-0.5),mY(-0.5),s.nXL*v.s,s.nIL*v.s)}else{ctx.fillStyle='#9aa7b4';ctx.font='13px system-ui';ctx.textAlign='center';ctx.fillText('Pick at least 3 points on a horizon, then wait for the horizon slice',v.ox+w/2,v.oy+h/2)}}
+  else if(S.bg==='hdip'||S.bg==='haz'||S.bg==='hcurv'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));
+    if(gr){const a=surfAttr(gr,S.bg);ctx.imageSmoothingEnabled=true;ctx.drawImage(a.img,mX(0),mY(0),(s.nXL-1)*v.s,(s.nIL-1)*v.s);
+      if(S.bg==='haz'||S.bg==='hdip'){/* arrows: direction of steepest increase of time, so the result is not colour only */
+        const d=surfAttr(gr,'haz'),m=surfAttr(gr,'hdip');const stp=Math.max(3,Math.round(gr.gx/22));ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.fillStyle='#000';
+        for(let j=stp;j<gr.gy-1;j+=stp)for(let i=stp;i<gr.gx-1;i+=stp){const az=d.v[j*gr.gx+i],dp=m.v[j*gr.gx+i];if(isNaN(az)||dp<0.05*m.mx)continue;const px=mX(i*d.cx),py=mY(j*d.cy),L2=Math.min(stp*d.cx*v.s*0.8,6+14*Math.min(1,dp/m.mx)),ax=Math.cos(az*Math.PI/180),ay=Math.sin(az*Math.PI/180);
+          ctx.beginPath();ctx.moveTo(px-ax*L2/2,py-ay*L2/2);ctx.lineTo(px+ax*L2/2,py+ay*L2/2);ctx.stroke();ctx.beginPath();ctx.arc(px+ax*L2/2,py+ay*L2/2,2.2,0,6.3);ctx.fillStyle='#fff';ctx.fill()}}}
+    else{ctx.fillStyle='#9aa7b4';ctx.font='13px system-ui';ctx.textAlign='center';ctx.fillText('Pick at least 3 points on a horizon first',v.ox+w/2,v.oy+h/2)}}
   else if(S.bg==='hor'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));
     if(gr){ctx.imageSmoothingEnabled=true;ctx.globalAlpha=0.95;ctx.drawImage(gridImg(gr),mX(0),mY(0),(s.nXL-1)*v.s,(s.nIL-1)*v.s);ctx.globalAlpha=1}
     else{ctx.fillStyle='#9aa7b4';ctx.font='13px system-ui';ctx.textAlign='center';ctx.fillText('Pick at least 3 points on a horizon to see its time map',v.ox+w/2,v.oy+h/2)}}
@@ -757,7 +768,7 @@ function drawMap(){
   if(S._gs){ctx.textAlign='right';for(let i=0;i<s.nIL;i+=S._gs.si){const y=mY(i);if(y<MT||y>H)continue;ctx.fillText(ilNum(i),ML-6,y+4)}
     ctx.textAlign='center';for(let j=0;j<s.nXL;j+=S._gs.sx){const x=mX(j);if(x<ML||x>W-MR)continue;ctx.fillText(xlNum(j),x,MT-9)}}
   ctx.textAlign='left';ctx.fillStyle='#e8edf2';
-  const bgName=S.bg==='hslice'?'horizon slice '+(S.hs?S.hs.name+', '+(S.attr&&S.attr!=='amp'?S.attr:'amplitude'):'(not ready)'):S.bg==='slice'?'time slice '+(S.slice?S.slice.tms+' ms':'(not loaded)'):S.bg==='srgb'?'time slice RGB blend: red '+fval('f1')+' Hz, green '+fval('f2')+' Hz, blue '+fval('f3')+' Hz'+(S.slice?' at '+S.slice.tms+' ms':' (not loaded)')+' - colour-only view, use single frequency for a colorblind-safe check':S.bg==='hor'&&mapHorizon()?'horizon time: '+mapHorizon().name:'no background';
+  const bgName=S.bg==='hslice'?'horizon slice '+(S.hs?S.hs.name+', '+(S.attr&&S.attr!=='amp'?S.attr:'amplitude'):'(not ready)'):S.bg==='slice'?'time slice '+(S.slice?S.slice.tms+' ms':'(not loaded)'):S.bg==='srgb'?'time slice RGB blend: red '+fval('f1')+' Hz, green '+fval('f2')+' Hz, blue '+fval('f3')+' Hz'+(S.slice?' at '+S.slice.tms+' ms':' (not loaded)')+' - colour-only view, use single frequency for a colorblind-safe check':(S.bg==='hdip'||S.bg==='haz'||S.bg==='hcurv')&&mapHorizon()?'horizon '+surfName()+': '+mapHorizon().name+(S.bg==='haz'?' (0 deg = towards higher crossline, 90 deg = towards higher inline, arrows point to deeper time)':S.bg==='hdip'?' (ms per trace spacing, arrows point to deeper time; depth dip needs velocity and bin size)':' (ms per trace spacing squared, + and - by palette, see colorbar)'):S.bg==='hor'&&mapHorizon()?'horizon time: '+mapHorizon().name:'no background';
   ctx.fillText('Map view. Rows: inline, columns: crossline. Background: '+bgName,ML+6,14);
   ctx.save();ctx.translate(12,H/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillStyle='#9aa7b4';ctx.fillText('Inline',0,0);ctx.restore();
   ctx.textAlign='center';ctx.fillText('Crossline',ML+(W-ML-MR)/2,MT-24<12?12:28);
@@ -782,11 +793,40 @@ function mapHover(){
   if(S.bg==='srgb'&&S.slice&&S.slice.rgb){const C=S.slice.chans;txt+='   R '+C[0][i*s.nXL+j].toFixed(1)+' G '+C[1][i*s.nXL+j].toFixed(1)+' B '+C[2][i*s.nXL+j].toFixed(1)+' at '+S.slice.tms+' ms'}
   return txt}
 /* colorbar descriptor for the current map background */
+
+/* ---- Stage 4: dip, dip direction, curvature of the selected horizon surface (from the gridded time map) ---- */
+function surfAttr(gr,kind){
+  const s=S.segy,gx=gr.gx||Math.min(s.nXL,140),gy=gr.gy||Math.min(s.nIL,140),v=gr.v||gr.data;
+  const key='_sa'+kind+'|'+S.pal;if(gr[key])return gr[key];
+  const cx=(s.nXL-1)/(gx-1),cy=(s.nIL-1)/(gy-1),N=gx*gy,A=new Float32Array(N).fill(NaN);
+  const at=(i,j)=>v[j*gx+i];
+  for(let j=1;j<gy-1;j++)for(let i=1;i<gx-1;i++){
+    const c=at(i,j),l=at(i-1,j),r=at(i+1,j),u=at(i,j-1),d=at(i,j+1);
+    if(isNaN(c)||isNaN(l)||isNaN(r)||isNaN(u)||isNaN(d))continue;
+    const gxx=(r-l)/(2*cx),gyy=(d-u)/(2*cy);
+    if(kind==='hdip')A[j*gx+i]=Math.hypot(gxx,gyy);
+    else if(kind==='haz'){let a=Math.atan2(gyy,gxx)*180/Math.PI;if(a<0)a+=360;A[j*gx+i]=a}
+    else A[j*gx+i]=0.5*((r+l-2*c)/(cx*cx)+(d+u-2*c)/(cy*cy))}
+  const f=[];for(let i=0;i<N;i++)if(!isNaN(A[i]))f.push(kind==='hcurv'?Math.abs(A[i]):A[i]);f.sort((a,b)=>a-b);
+  const p98=f.length?f[Math.floor(f.length*0.98)]:1;const mx=kind==='haz'?360:(p98||1);
+  const cv=document.createElement('canvas');cv.width=gx;cv.height=gy;const g=cv.getContext('2d'),im=g.createImageData(gx,gy);
+  const L=kind==='hcurv'?PALS[S.pal]:PALS.civ;
+  for(let i=0;i<N;i++){const o=i*4;if(isNaN(A[i])){im.data[o+3]=0;continue}
+    const t=kind==='hcurv'?Math.max(-1,Math.min(1,A[i]/mx)):Math.min(1,A[i]/mx)*2-1;const q=Math.round((t+1)*127.5);
+    im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
+  g.putImageData(im,0,0);
+  return gr[key]={img:cv,mx,gx,gy,cx,cy,v:A};
+}
+function surfName(){return S.bg==='hdip'?'dip':S.bg==='haz'?'dip direction':'mean curvature'}
 function cbarInfo(){
   const s=S.segy;if(!s)return null;
   const g=+$('gain').value;
   if(S.bg==='hor'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));if(!gr)return null;
     return {L:PALS.civ,top:Math.round(gr.mn)+' ms',mid:String(Math.round((gr.mn+gr.mx)/2)),bot:Math.round(gr.mx)+' ms',note:'shallow'}}
+  if(S.bg==='hdip'||S.bg==='haz'||S.bg==='hcurv'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));if(!gr)return null;const a=surfAttr(gr,S.bg);
+    if(S.bg==='hdip')return {L:PALS.civ,top:fmtN(a.mx)+' ms/tr',mid:fmtN(a.mx/2),bot:'0',note:'dip'};
+    if(S.bg==='haz')return {L:PALS.civ,top:'360 deg',mid:'180',bot:'0 deg',note:'direction'};
+    return {L:PALS[S.pal],top:'+'+fmtN(a.mx),mid:'0',bot:'-'+fmtN(a.mx),note:'curv ms/tr2'}}
   if(S.bg==='slice'&&S.slice&&!S.slice.rgb){const c=S.slice.clip/g;
     return {L:PALS[S.pal],top:'+'+fmtN(c),mid:'0',bot:'-'+fmtN(c),note:'amp'}}
   if(S.bg==='hslice'&&S.hs){const h=S.hs;
@@ -1185,7 +1225,7 @@ $('avoBtn').onclick=avoShow;
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
   await loadFile(makeDemoSegy());
   const s=S.segy;
-  for(const a of ['spf','dom','rgb','env','rms','sim','ifr','phs','cph','swt','rai','edg','agc','bp','ssm','med'])if(h.replace('#','').split(',').includes(a)){S.attr=a;$('attr').value=a}
+  for(const a of ['spf','dom','rgb','env','rms','sim','ifr','phs','cph','swt','rai','edg','agc','bp','ssm','med','dip','crv'])if(h.replace('#','').split(',').includes(a)){S.attr=a;$('attr').value=a}
   const pm=h.match(/pal=(\w+)/);if(pm){S.pal=pm[1];$('pal').value=pm[1];$('pal').onchange({target:$('pal')})}
   const am=h.match(/apal=(\w+)/);if(am){$('apal').value=am[1];$('apal').onchange({target:$('apal')})}
   if(h.includes('flat')){S.flat=true;$('flat').checked=true}
@@ -1207,6 +1247,7 @@ $('avoBtn').onclick=avoShow;
     if(h.includes('track3')){await track3D(30,20,tOf(1,30,20));S.cam.az=-0.7;S.cam.el=0.55}
     else{trackSection(20,tOf(1,30,20));}
   }
+  for(const b of ['hdip','haz','hcurv'])if(h.replace('#','').split(',').includes(b)){S.bg=b;$('mapBg').value=b}
   if(h.includes('srgb')){S.bg='srgb';$('mapBg').value='srgb'}
   if(h.includes('map'))setView('map');
   if(h.includes('3d')){S.cam.az=-0.7;S.cam.el=0.55;setView('3d')}
