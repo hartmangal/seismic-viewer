@@ -1573,6 +1573,49 @@ function topsToMd(tops,type,dev,kb){ // type: md|tvd|tvdss ; returns [{name,md,t
     if(type==='md'){md=t.depth;tvd=dev?lerpAt(dev.md,dev.tvd,md):md}
     else{tvd=type==='tvdss'?t.depth+(kb||0):t.depth;md=dev?lerpAt(dev.tvd,dev.md,tvd):tvd}
     return {name:t.name,md,tvd}})}
+/* ---------- well tie: synthetic seismogram ---------- */
+function tieGuess(w){const names=w.curves.map(c=>c.mn.toUpperCase());
+  const pick=(re)=>{const i=names.findIndex((n,k)=>k>0&&re.test(n));return i>0?w.curves[i].mn:''};
+  return {son:pick(/^(DT|DTC|DTCO|AC|DT4P|SONIC|DTP)/)||pick(/^(VP|VEL)/),den:pick(/^(RHOB|RHOZ|DEN|DENS|ZDEN|RHOM)/)}}
+function tieUnitKind(unit,isSonic){const u=(unit||'').toUpperCase().replace(/\s/g,'');
+  if(isSonic){if(/(US|USEC|MICRO).*\/?(F|FT)$/.test(u)||/^US\/F/.test(u))return 'usft';if(/(US|USEC).*\/M/.test(u))return 'usm';if(/^(M\/S|MPS)$/.test(u))return 'ms';if(/^(F\/S|FT\/S|FPS)$/.test(u))return 'fts';return 'usm'}
+  if(/G\/C|GM\/C|G\/CM3|G\/CC/.test(u))return 'gcc';return 'kgm3'}
+function tieVel(raw,kind){if(!isFinite(raw)||raw<=0)return NaN;switch(kind){case 'usft':return 304800/raw;case 'usm':return 1e6/raw;case 'ms':return raw;case 'fts':return raw*0.3048}return NaN}
+function ricker(f,dtms,lenms){const n=Math.round(lenms/dtms/2),w=new Float64Array(2*n+1);for(let i=-n;i<=n;i++){const a=Math.PI*f*i*dtms/1000;w[i+n]=(1-2*a*a)*Math.exp(-a*a)}return w}
+function fillNaN(a){const n=a.length;let last=NaN;const o=Float64Array.from(a);let first=o.findIndex(isFinite);if(first<0)return null;for(let i=0;i<first;i++)o[i]=o[first];for(let i=first;i<n;i++){if(isFinite(o[i]))last=o[i];else o[i]=last}return o}
+/* P: {fpeak,dtms,t0ms,polarity,sonName,denName,checkshot:[[tvd,twtms]...]|null,tMaxMs} ; returns time-depth + synthetic on dtms grid */
+function tieCompute(w,dev,kb,P){
+  const dep=w.curves[0].data,n=w.nrows,sc=w.curves.find(c=>c.mn===P.sonName);if(!sc)throw new Error('Choose a sonic or velocity curve');
+  const sk=tieUnitKind(sc.unit,true);let v=new Float64Array(n);for(let i=0;i<n;i++)v[i]=tieVel(sc.data[i],sk);v=fillNaN(v);if(!v)throw new Error('Sonic curve has no valid values');
+  const toM=w.depthUnit==='ft'?0.3048:1;
+  let rho=null;const dc=P.denName&&w.curves.find(c=>c.mn===P.denName);
+  if(dc){const dk=tieUnitKind(dc.unit,false);let r=new Float64Array(n);for(let i=0;i<n;i++)r[i]=dc.data[i]*(dk==='gcc'?1000:1);rho=fillNaN(r)}
+  const mdm=Float64Array.from(dep,d=>d*toM);
+  const tvd=new Float64Array(n);for(let i=0;i<n;i++){tvd[i]=dev?lerpAt(dev.md.map(m=>m*toM),dev.tvd.map(z=>z*toM),mdm[i]):mdm[i]}
+  // TWT at each log sample (ms), measured from the seismic datum = KB
+  const twt=new Float64Array(n);let usedCS=false;
+  if(P.checkshot&&P.checkshot.length>=2){const cs=P.checkshot.slice().sort((a,b)=>a[0]-b[0]);const zs=cs.map(c=>c[0]),ts=cs.map(c=>c[1]);for(let i=0;i<n;i++)twt[i]=lerpAt(zs,ts,tvd[i]);usedCS=true}
+  else{let t=P.t0ms;twt[0]=t;for(let i=1;i<n;i++){const dz=tvd[i]-tvd[i-1];t+=2000*dz/(0.5*(v[i]+v[i-1]));twt[i]=t}}
+  for(let i=1;i<n;i++)if(!(twt[i]>=twt[i-1]))twt[i]=twt[i-1]+1e-6;
+  // fine grid impedance
+  const fine=0.25,tmax=Math.min(twt[n-1],P.tMaxMs||1e9),t0=twt[0],nf=Math.floor((tmax-t0)/fine)+1;
+  const Zf=new Float64Array(nf),Vf=new Float64Array(nf);let j=0;
+  for(let k=0;k<nf;k++){const t=t0+k*fine;while(j<n-2&&twt[j+1]<t)j++;const a=twt[j],b=twt[j+1],f=b>a?Math.min(1,Math.max(0,(t-a)/(b-a))):0;const vv=v[j]+(v[j+1]-v[j])*f;Vf[k]=vv;Zf[k]=vv*(rho?rho[j]+(rho[j+1]-rho[j])*f:2300)}
+  const rf=new Float64Array(nf);for(let k=0;k<nf-1;k++)rf[k]=(Zf[k+1]-Zf[k])/(Zf[k+1]+Zf[k]);
+  const w0=ricker(P.fpeak,fine,160),hw=(w0.length-1)/2,sf=new Float64Array(nf);
+  for(let k=0;k<nf;k++){if(rf[k]===0)continue;for(let q=-hw;q<=hw;q++){const m=k+q;if(m>=0&&m<nf)sf[m]+=rf[k]*w0[q+hw]}}
+  if(P.polarity<0)for(let k=0;k<nf;k++)sf[k]*=-1;
+  // decimate to dtms grid, time = multiples of dtms
+  const step=Math.round(P.dtms/fine),tA=Math.ceil(t0/P.dtms)*P.dtms,out=[],tt=[];
+  for(let t=tA;t<=t0+(nf-1)*fine+1e-9;t+=P.dtms){const k=Math.round((t-t0)/fine);if(k<nf){out.push(sf[k]);tt.push(t)}}
+  const rr=[],zz=[],vv2=[];const hb=Math.round(P.dtms/fine/2);for(let t=tA;t<=t0+(nf-1)*fine+1e-9;t+=P.dtms){const k=Math.round((t-t0)/fine);if(k<nf){let acc=0;for(let m=Math.max(0,k-hb+1);m<=Math.min(nf-1,k+hb);m++)acc+=rf[m];rr.push(acc);zz.push(Zf[k]);vv2.push(Vf[k])}}
+  return {t:tt,syn:out,refl:rr,Z:zz,V:vv2,wavelet:w0,wdt:fine,twtLog:twt,tvdLog:tvd,mdm,usedCS,vmeanInfo:{vmin:Math.min(...v),vmax:Math.max(...v)},sonUnitKind:sk}}
+function xcorrBest(a,b,dt,maxLagMs,t,tA,tB){ // a=synthetic series, b=seismic series on same grid t; lag>0 means synthetic must move later
+  const n=a.length,L=Math.round(maxLagMs/dt);let best={c:-2,lag:0};const res=[];
+  for(let l=-L;l<=L;l++){let sa=0,sb=0,saa=0,sbb=0,sab=0,m=0;
+    for(let i=0;i<n;i++){const ti=t[i],j=i+l;if(ti<tA||ti>tB||j<0||j>=n)continue;const x=a[i],y=b[j];sa+=x;sb+=y;saa+=x*x;sbb+=y*y;sab+=x*y;m++}
+    if(m<8)continue;const cov=sab-sa*sb/m,va=saa-sa*sa/m,vb=sbb-sb*sb/m;const c=va>0&&vb>0?cov/Math.sqrt(va*vb):0;res.push([l*dt,c]);if(c>best.c)best={c,lag:l*dt}}
+  return {best,res}}
 
 const PROJ={name:'Untitled project',crs:{kind:'utm',zone:36,south:false},datasets:[],active:null,nid:1};
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -1683,7 +1726,7 @@ function wellShow(id){
   h+='<div style="color:#9aa7b4;margin:4px 0">'+(d.dev?('Deviation: '+d.dev.md.length+' stations, MD '+d.dev.md[0]+' to '+d.dev.md[d.dev.md.length-1]+', TVD at last station '+d.dev.tvd[d.dev.tvd.length-1].toFixed(2)+(d.dev.inc?', max inclination '+Math.max(...d.dev.inc).toFixed(1)+' deg':'')+(st.devLayout==='mdinclazi'?' (minimum curvature, from KB, start X/Y = header X/Y)':' (X/Y/TVD as given)')):'No deviation survey: well is treated as vertical (TVD = MD).')+' | '+(d.tops.length?(d.tops.length+' tops loaded'):'No tops.')+(d.devErr?' <span style="background:#6b1f1f;color:#fff;padding:2px 6px">'+esc(d.devErr)+'</span>':'')+'</div>';
   h+='<div style="margin:6px 0">Curves: ';
   w.curves.slice(1).forEach((c,i)=>{h+='<label style="margin-right:10px"><input type="checkbox" data-c="'+esc(c.mn)+'"'+(WV.sel.includes(c.mn)?' checked':'')+'> '+esc(c.mn)+' <small>'+esc(c.unit)+(c.desc?' '+esc(c.desc):'')+'</small></label>'});
-  h+='</div><div style="margin:6px 0">Depth from <input type="number" id="wTop" step="any" style="width:90px" value="'+WV.top+'"> to <input type="number" id="wBot" step="any" style="width:90px" value="'+WV.bot+'"> '+w.depthUnit+' <button id="wFit">Full range</button></div><canvas id="wCv"></canvas>';
+  h+='</div><div style="margin:6px 0">Depth from <input type="number" id="wTop" step="any" style="width:90px" value="'+WV.top+'"> to <input type="number" id="wBot" step="any" style="width:90px" value="'+WV.bot+'"> '+w.depthUnit+' <button id="wFit">Full range</button> <button id="wTie" style="margin-left:16px">Well tie (synthetic seismogram)</button></div><canvas id="wCv"></canvas>';
   ov.innerHTML=h;document.body.appendChild(ov);
   ov.querySelector('#wClose').onclick=()=>ov.remove();
   ov.querySelector('#wDevLay').value=st.devLayout||'mdinclazi';ov.querySelector('#wTopT').value=st.topsType||'md';
@@ -1696,6 +1739,7 @@ function wellShow(id){
   const tg=ov.querySelector('#wTopGen');if(tg)tg.onclick=()=>{const zl=st.genZl||[];st.topsText=zl.map((z,i)=>'Generated layer '+(i+1)+', '+z.toFixed(1)).join('\n');st.topsType='md';wellRecompute(d);wellShow(id)};
   ov.querySelectorAll('[data-c]').forEach(e=>e.onchange=()=>{WV.sel=[...ov.querySelectorAll('[data-c]')].filter(x=>x.checked).map(x=>x.dataset.c).slice(0,6);wellShow(id)});
   ov.querySelector('#wTop').onchange=ov.querySelector('#wBot').onchange=()=>{WV.top=+ov.querySelector('#wTop').value;WV.bot=+ov.querySelector('#wBot').value;wellShow(id)};
+  ov.querySelector('#wTie').onclick=()=>wellTie(id);
   ov.querySelector('#wFit').onclick=()=>{WV.top=lo;WV.bot=hi;wellShow(id)};
   wellDraw(ov.querySelector('#wCv'),w,d)}
 function wellDraw(cvs,w,d){
@@ -1722,9 +1766,90 @@ function wellDraw(cvs,w,d){
     g.stroke();g.setLineDash([])});
   for(const t of (d&&d.tops)||[]){if(t.md<top||t.md>bot)continue;const yy=y(t.md);g.strokeStyle='#ffffff';g.lineWidth=1.5;g.setLineDash([3,3]);g.beginPath();g.moveTo(LW-4,yy);g.lineTo(LW+Math.max(1,sel.length)*TW-8,yy);g.stroke();g.setLineDash([]);g.fillStyle='#ffffff';g.textAlign='left';g.font='bold 11px sans-serif';g.fillText('\u25B6 '+t.name+' MD '+t.md.toFixed(1)+(Math.abs(t.tvd-t.md)>0.05?' / TVD '+t.tvd.toFixed(1):''),LW+4,yy-3)}
 }
+async function seisTraceAt(il,xl){const sg=S.segy;if(!sg)throw new Error('Load a seismic dataset first (the tie needs a seismic trace)');
+  const ki=sg.is3d?Math.round((il-sg.il0)/sg.ilStep):0,kj=Math.round((xl-sg.xl0)/sg.xlStep);
+  if(ki<0||ki>=sg.nIL||kj<0||kj>=sg.nXL)throw new Error('Inline/crossline is outside the active seismic dataset (IL '+sg.il0+'..'+(sg.il0+(sg.nIL-1)*sg.ilStep)+', XL '+sg.xl0+'..'+(sg.xl0+(sg.nXL-1)*sg.xlStep)+')');
+  const sec=await sg.section('il',ki);return {tr:Float64Array.from(sec.data.subarray(kj*sg.ns,(kj+1)*sg.ns)),dt:sg.dt,il:sg.il0+ki*sg.ilStep,xl:sg.xl0+kj*sg.xlStep}}
+function tieDefaults(d){const sg=S.segy,g=tieGuess(d.w);return {fpeak:25,pol:1,shift:0,il:sg?Math.round(sg.il0+(sg.nIL-1)/2*sg.ilStep):0,xl:sg?Math.round(sg.xl0+(sg.nXL-1)/2*sg.xlStep):0,tA:100,tB:1000,lag:100,son:g.son,den:g.den,t0:0,csText:''}}
+function parseCheckshot(t){return numRows(t,2)}
+async function wellTie(id,keepScroll){
+  const d=PROJ.datasets.find(x=>x.id===id&&x.type==='well');if(!d)return;const w=d.w;const st=d.state;st.tie=Object.assign(tieDefaults(d),st.tie||{});const T=st.tie;
+  let ov=document.getElementById('tieOv');if(ov)ov.remove();
+  ov=document.createElement('div');ov.id='tieOv';ov.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:60;background:#14181e;overflow:auto;color:#e8edf2;font:13px sans-serif;padding:10px 14px';
+  const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  const opts=(sel,none)=>(none?'<option value="">(none: constant 2300 kg/m3)</option>':'')+w.curves.slice(1).map(c=>'<option value="'+esc(c.mn)+'"'+(c.mn===sel?' selected':'')+'>'+esc(c.mn)+' ['+esc(c.unit)+']</option>').join('');
+  let h='<div style="display:flex;gap:12px;align-items:center"><b style="font-size:16px">Well tie: '+esc(w.name)+'</b><button id="tClose">Close</button></div>';
+  if(/GENERATED/i.test(w.name))h+='<div style="padding:6px 10px;background:#5a3b00;color:#fff;font-weight:bold;margin:6px 0">GENERATED TEST WELL tied to the DEMO cube (both synthetic). A good match here only shows the maths works. It says nothing about real data.</div>';
+  h+='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px 14px;margin:8px 0">'+
+   '<label>Sonic / velocity curve <select id="tSon">'+opts(T.son,false)+'</select></label>'+
+   '<label>Density curve <select id="tDen">'+opts(T.den,true)+'</select></label>'+
+   '<label>Wavelet: Ricker, peak Hz <input type="number" id="tF" min="3" max="120" step="1" value="'+T.fpeak+'" style="width:60px"></label>'+
+   '<label>Polarity <select id="tPol"><option value="1">Normal (impedance increase = peak)</option><option value="-1">Reversed</option></select></label>'+
+   '<label>Seismic inline <input type="number" id="tIL" value="'+T.il+'" style="width:70px"> crossline <input type="number" id="tXL" value="'+T.xl+'" style="width:70px"></label>'+
+   '<label>TWT at first log sample (ms) <input type="number" id="tT0" step="any" value="'+T.t0+'" style="width:70px"></label>'+
+   '<label>Bulk shift of synthetic (ms) <input type="number" id="tSh" step="any" value="'+T.shift+'" style="width:70px"></label>'+
+   '<label>Correlation window (ms) <input type="number" id="tA" value="'+T.tA+'" style="width:60px"> to <input type="number" id="tB" value="'+T.tB+'" style="width:60px"></label>'+
+   '<label>Max lag searched (ms) <input type="number" id="tLag" value="'+T.lag+'" style="width:60px"></label>'+
+   '<label>Checkshot / time-depth file (TVD, TWT ms) <input type="file" id="tCsF"></label><span><button id="tCsClr">Clear checkshot</button> <button id="tBest">Apply best shift</button> <button id="tZero">Shift = 0</button></span></div>';
+  h+='<div id="tInfo" style="margin:6px 0;color:#c9d3dc"></div><canvas id="tCv"></canvas>';
+  ov.innerHTML=h;document.body.appendChild(ov);
+  const q=s=>ov.querySelector(s);q('#tPol').value=String(T.pol);
+  const redo=()=>wellTie(id);
+  q('#tClose').onclick=()=>ov.remove();
+  const num=(sel,k,lo,hi)=>q(sel).onchange=e=>{let v=+e.target.value;if(!isFinite(v))v=T[k];if(lo!=null)v=Math.max(lo,v);if(hi!=null)v=Math.min(hi,v);T[k]=v;redo()};
+  num('#tF','fpeak',3,120);num('#tIL','il');num('#tXL','xl');num('#tT0','t0');num('#tSh','shift');num('#tA','tA');num('#tB','tB');num('#tLag','lag',4,500);
+  q('#tSon').onchange=e=>{T.son=e.target.value;redo()};q('#tDen').onchange=e=>{T.den=e.target.value;redo()};q('#tPol').onchange=e=>{T.pol=+e.target.value;redo()};
+  q('#tCsF').onchange=async e=>{const f=e.target.files[0];if(f){T.csText=await f.text();T.csName=f.name;redo()}};q('#tCsClr').onclick=()=>{T.csText='';redo()};
+  q('#tZero').onclick=()=>{T.shift=0;redo()};
+  const info=q('#tInfo'),cvs=q('#tCv');
+  try{
+    const cs=T.csText?parseCheckshot(T.csText):null;if(T.csText&&(!cs||cs.length<2))throw new Error('Checkshot needs at least 2 numeric rows: TVD (m), TWT (ms)');
+    const P={fpeak:T.fpeak,dtms:S.segy?S.segy.dt:4,t0ms:T.t0,polarity:T.pol,sonName:T.son,denName:T.den,checkshot:cs,tMaxMs:S.segy?S.segy.ns*S.segy.dt:1e9};
+    const R=tieCompute(w,d.dev,w.kb,P);const sTr=await seisTraceAt(T.il,T.xl);
+    // seismic on grid R.t ; synthetic with bulk shift
+    const sa=R.t.map(t=>{const k=t/sTr.dt,i=Math.round(k);return Math.abs(k-i)<1e-6&&i>=0&&i<sTr.tr.length?sTr.tr[i]:lerpAt(Float64Array.from({length:sTr.tr.length},(_,i)=>i*sTr.dt),sTr.tr,t)});
+    const syn0=R.syn,tt=R.t;const shifted=tt.map(t=>lerpAt(tt,syn0,t-T.shift)).map((v,i)=>(tt[i]-T.shift<tt[0]||tt[i]-T.shift>tt[tt.length-1])?0:v);
+    const x0=xcorrBest(syn0,sa,P.dtms,T.lag,tt,T.tA,T.tB),x1=xcorrBest(shifted,sa,P.dtms,T.lag,tt,T.tA,T.tB);
+    q('#tBest').onclick=()=>{T.shift=x0.best.lag;redo()};
+    const warn=[];if(!R.usedCS&&d.dev==null&&!(w.curves[0].data[0]===0))warn.push('Log starts at '+w.curves[0].data[0]+' '+w.depthUnit+' and no t0 or checkshot is given: TWT at the first sample is taken as the value in the t0 box.');
+    info.innerHTML='Time-depth: '+(R.usedCS?'from checkshot ('+cs.length+' points)':'integrated from the '+esc(T.son)+' curve (units read as '+({usm:'us/m',usft:'us/ft',ms:'m/s',fts:'ft/s'}[R.sonUnitKind])+')')+', datum = KB, '+(d.dev?'TVD from the deviation survey':'vertical well assumed (TVD = MD)')+'. Seismic trace: IL '+sTr.il+' XL '+sTr.xl+' (nearest trace to the typed IL/XL). Window '+T.tA+' to '+T.tB+' ms. '+
+     '<br><b>Correlation with current shift ('+T.shift+' ms): '+x1.best.c.toFixed(3)+'</b> at lag '+x1.best.lag+' ms (residual).  <b>Best bulk shift found with no shift applied: '+x0.best.lag+' ms</b> (corr '+x0.best.c.toFixed(3)+'); positive means move the synthetic later. '+(Math.abs(x0.best.lag)>=T.lag-P.dtms?'<span style="background:#6b1f1f;color:#fff;padding:2px 6px">Best lag is at the search limit: not a reliable result.</span> ':'')+warn.map(m=>'<span style="background:#6b1f1f;color:#fff;padding:2px 6px">'+esc(m)+'</span> ').join('');
+    window.TIEINFO={corr:+x1.best.c.toFixed(3),lag:x1.best.lag,best0:x0.best.lag,corr0:+x0.best.c.toFixed(3),cs:R.usedCS,n:tt.length};
+    tieDraw(cvs,R,tt,shifted,sa,T,d,x0);
+  }catch(e){info.innerHTML='<span style="background:#6b1f1f;color:#fff;padding:4px 8px">'+esc(e.message)+'</span>';cvs.width=10;cvs.height=10}
+}
+function tieDraw(cvs,R,tt,syn,sa,T,d,xc){
+  const AX=56,PW=118,GAP=8,HH=58,PH=640,cols=['Velocity (m/s)','Impedance','Reflectivity','Synthetic','Seismic','Overlay'];
+  cvs.width=AX+cols.length*(PW+GAP)+300;cvs.height=HH+PH+10;cvs.style.cssText='position:static;display:block;width:'+cvs.width+'px;height:'+cvs.height+'px;background:#10141a';
+  const g=cvs.getContext('2d');g.fillStyle='#10141a';g.fillRect(0,0,cvs.width,cvs.height);
+  const tA=tt[0],tB=tt[tt.length-1],y=t=>HH+(t-tA)/(tB-tA)*PH,px=i=>AX+i*(PW+GAP);
+  g.font='11px sans-serif';g.fillStyle='#9aa7b4';g.strokeStyle='#2a323b';g.textAlign='right';
+  const step=[50,100,200,250,500].find(s=>(tB-tA)/s<=14)||500;for(let t=Math.ceil(tA/step)*step;t<=tB;t+=step){g.beginPath();g.moveTo(AX,y(t));g.lineTo(cvs.width-300,y(t));g.stroke();g.fillText(String(t),AX-6,y(t)+4)}
+  g.save();g.translate(12,HH+PH/2);g.rotate(-Math.PI/2);g.textAlign='center';g.fillText('TWT (ms)',0,0);g.restore();
+  const mm=a=>{let lo=Infinity,hi=-Infinity;for(const v of a){if(v<lo)lo=v;if(v>hi)hi=v}if(hi===lo)hi=lo+1;return [lo,hi]};
+  cols.forEach((c,i)=>{g.strokeStyle='#46525f';g.strokeRect(px(i),HH,PW,PH);g.fillStyle='#e8edf2';g.font='bold 12px sans-serif';g.textAlign='left';g.fillText(c,px(i)+2,16)});
+  const line=(i,arr,col,dash,lw)=>{const [lo,hi]=mm(arr);g.strokeStyle=col;g.lineWidth=lw||1.8;g.setLineDash(dash||[]);g.beginPath();arr.forEach((v,k)=>{const X=px(i)+4+(v-lo)/(hi-lo)*(PW-8),Y=y(tt[k]);k?g.lineTo(X,Y):g.moveTo(X,Y)});g.stroke();g.setLineDash([]);g.fillStyle='#9aa7b4';g.font='10px sans-serif';g.textAlign='left';g.fillText(lo.toPrecision(4),px(i)+2,30);g.textAlign='right';g.fillText(hi.toPrecision(4),px(i)+PW-2,30)};
+  line(0,R.V,'#0072B2');line(1,R.Z,'#D55E00',[8,4]);
+  {g.strokeStyle='#009E73';g.lineWidth=1.5;const m=Math.max(1e-9,...R.refl.map(Math.abs)),cx=px(2)+PW/2;g.beginPath();g.moveTo(cx,HH);g.lineTo(cx,HH+PH);g.strokeStyle='#46525f';g.stroke();g.strokeStyle='#009E73';R.refl.forEach((v,k)=>{g.beginPath();g.moveTo(cx,y(tt[k]));g.lineTo(cx+v/m*(PW/2-4),y(tt[k]));g.stroke()})}
+  const wig=(i,arr,col,fill)=>{const m=Math.max(1e-12,...arr.map(Math.abs)),cx=px(i)+PW/2,sc=(PW/2-3)/m;g.strokeStyle=col;g.fillStyle=col;g.lineWidth=1.3;g.beginPath();arr.forEach((v,k)=>{const X=cx+v*sc,Y=y(tt[k]);k?g.lineTo(X,Y):g.moveTo(X,Y)});g.stroke();
+    if(fill){g.beginPath();g.moveTo(cx,y(tt[0]));arr.forEach((v,k)=>{g.lineTo(cx+Math.max(0,v)*sc,y(tt[k]))});g.lineTo(cx,y(tt[tt.length-1]));g.closePath();g.fill()}};
+  wig(3,syn,'#56B4E9',true);wig(4,sa,'#E69F00',true);
+  {const norm=a=>{const m=Math.max(1e-12,...a.map(Math.abs));return a.map(v=>v/m)};const cx=px(5)+PW/2,sc=PW/2-3,ns=norm(syn),nv=norm(sa);
+   g.lineWidth=2;g.strokeStyle='#56B4E9';g.setLineDash([]);g.beginPath();ns.forEach((v,k)=>{const X=cx+v*sc,Y=y(tt[k]);k?g.lineTo(X,Y):g.moveTo(X,Y)});g.stroke();
+   g.strokeStyle='#E69F00';g.setLineDash([6,3]);g.beginPath();nv.forEach((v,k)=>{const X=cx+v*sc,Y=y(tt[k]);k?g.lineTo(X,Y):g.moveTo(X,Y)});g.stroke();g.setLineDash([]);
+   g.font='11px sans-serif';g.textAlign='left';g.fillStyle='#56B4E9';g.fillText('— synthetic (solid)',px(5)+2,34);g.fillStyle='#E69F00';g.fillText('- - seismic (dashed)',px(5)+2,48)}
+  // tops (TWT from time-depth of the well, plus bulk shift)
+  for(const tp of d.tops||[]){const tw=lerpAt(Array.from(R.mdm),Array.from(R.twtLog),tp.md*(d.w.depthUnit==='ft'?0.3048:1))+T.shift;if(!(tw>=tA&&tw<=tB))continue;g.strokeStyle='#ffffff';g.lineWidth=1.3;g.setLineDash([3,3]);g.beginPath();g.moveTo(AX-4,y(tw));g.lineTo(px(cols.length-1)+PW,y(tw));g.stroke();g.setLineDash([]);g.fillStyle='#fff';g.font='bold 11px sans-serif';g.textAlign='left';g.fillText('\u25B6 '+tp.name+' '+tw.toFixed(0)+' ms',px(0)+4,y(tw)-3)}
+  // correlation vs lag plot
+  const cx0=px(cols.length-1)+PW+30,cw=250,ch=160,cy0=HH+20;g.strokeStyle='#46525f';g.strokeRect(cx0,cy0,cw,ch);g.fillStyle='#e8edf2';g.font='bold 12px sans-serif';g.textAlign='left';g.fillText('Correlation vs lag (no shift applied)',cx0,cy0-6);
+  const L=xc.res,lmin=L[0][0],lmax=L[L.length-1][0];g.strokeStyle='#CC79A7';g.lineWidth=2;g.beginPath();L.forEach(([l,c],k)=>{const X=cx0+(l-lmin)/(lmax-lmin)*cw,Y=cy0+ch/2-c*ch/2;k?g.lineTo(X,Y):g.moveTo(X,Y)});g.stroke();
+  g.strokeStyle='#46525f';g.beginPath();g.moveTo(cx0,cy0+ch/2);g.lineTo(cx0+cw,cy0+ch/2);g.stroke();const bx=cx0+(xc.best.lag-lmin)/(lmax-lmin)*cw;g.setLineDash([4,3]);g.strokeStyle='#fff';g.beginPath();g.moveTo(bx,cy0);g.lineTo(bx,cy0+ch);g.stroke();g.setLineDash([]);
+  g.fillStyle='#9aa7b4';g.font='11px sans-serif';g.fillText(lmin+' ms',cx0,cy0+ch+14);g.textAlign='right';g.fillText(lmax+' ms',cx0+cw,cy0+ch+14);g.textAlign='center';g.fillStyle='#fff';g.fillText('best '+xc.best.lag+' ms, corr '+xc.best.c.toFixed(3),bx,cy0+ch+28);
+}
+
 $('projLas').onclick=()=>$('projLasFile').click();
 $('projLasFile').onchange=async e=>{const fs=[...e.target.files];e.target.value='';for(const f of fs){try{const d=await wellLoadFile(f);status('Well added: '+d.name)}catch(er){console.error(er);status('Cannot read LAS: '+er.message)}}};
-$('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(parseLAS(g.text),new File([g.text],'generated_test_well.las'),{genZl:g.zl});wellShow(d.id)};
+$('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(parseLAS(g.text),new File([g.text],'generated_test_well.las'),{genZl:g.zl,tie:{il:130,xl:345,fpeak:15}});wellShow(d.id)};
 
 
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
@@ -1829,7 +1954,14 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     const w2=PROJ.datasets.find(x=>x.type==='well');c.reload={tvd600:w2.dev?+w2.dev.tvd[2].toFixed(3):null,tops:w2.tops.length,type:w2.state.topsType};
     wellShow(w2.id);st.topsText=null;w2.state.topsText=(w2.state.genZl||[]).map((z,i)=>'Generated layer '+(i+1)+', '+z.toFixed(1)).join('\n');w2.state.topsType='md';w2.state.devText='';wellRecompute(w2);wellShow(w2.id);c.shownTops=w2.tops.length;
     window.DEVCHK=c}
-  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'');
+  if(_tok.includes('tietest')||_tok.includes('tieshift')||_tok.includes('tiecs')){const c={};$('projLasDemo').click();document.getElementById('wellOv')&&document.getElementById('wellOv').remove();
+    const wd=PROJ.datasets.find(x=>x.type==='well'),st=wd.state;st.topsText=(st.genZl||[]).map((z,i)=>'Generated layer '+(i+1)+', '+z.toFixed(1)).join('\n');st.topsType='md';wellRecompute(wd);
+    if(_tok.includes('tieshift')){st.tie.t0=20}
+    if(_tok.includes('tiecs')){const tl=[176,288,444,600,768,876];st.tie.csText='0 0\n'+st.genZl.map((z,i)=>z+' '+tl[i]).join('\n')}
+    await wellTie(wd.id);c.first=window.TIEINFO;
+    if(_tok.includes('tieshift')){document.getElementById('tBest').click();await new Promise(r=>setTimeout(r,500));c.afterBest=window.TIEINFO}
+    window.TIECHK=c}
+  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'');
 })();
 </script>
 </body>
