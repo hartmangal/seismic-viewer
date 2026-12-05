@@ -73,6 +73,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="hint" id="attrInfo"></div>
     <div class="row"><label>Freq Hz</label>f1<input type="number" id="f1" value="15" style="width:50px">f2<input type="number" id="f2" value="30" style="width:50px">f3<input type="number" id="f3" value="50" style="width:50px"></div>
     <div class="row"><label><input type="checkbox" id="flat"> Flatten on selected horizon</label></div>
+    <div class="row"><label>Compare</label><select id="cmpMode"><option value="off">Off</option><option value="split">Split: 1 before (raw) | 2 after</option><option value="raw">Show 1 before (raw) only (key B toggles)</option></select></div>
+    <div class="row"><label>Split position</label><input type="range" id="cmpPos" min="5" max="95" value="50" style="width:120px"></div>
   </section>
   <section id="panelPos" hidden>
     <h2>Position</h2>
@@ -519,7 +521,17 @@ function drawSec(){
   const v=S.view;
   ctx.save();ctx.beginPath();ctx.rect(ML,MT,W-ML,H-MT);ctx.clip();
   ctx.imageSmoothingEnabled=true;
-  ctx.drawImage(S.img,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy);
+  const cmpOn=S.cmp!=='off'&&S.imgRaw&&S.attr&&S.attr!=='amp';
+  if(cmpOn&&S.cmp==='raw'){ctx.drawImage(S.imgRaw,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy)}
+  else if(cmpOn&&S.cmp==='split'){const fx=v.ox+S.sec.nx*v.sx*(+$('cmpPos').value/100);
+    ctx.drawImage(S.img,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy);
+    ctx.save();ctx.beginPath();ctx.rect(0,0,fx,H);ctx.clip();ctx.drawImage(S.imgRaw,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy);ctx.restore();
+    ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.setLineDash([8,5]);ctx.beginPath();ctx.moveTo(fx,MT);ctx.lineTo(fx,H);ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1}
+  else ctx.drawImage(S.img,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy);
+  if(cmpOn){const aname=(document.querySelector('#attr option[value="'+S.attr+'"]')||{}).textContent||S.attr;ctx.font='bold 13px system-ui';ctx.textAlign='left';
+    const lab=(t,x)=>{const tw=ctx.measureText(t).width;ctx.fillStyle='rgba(0,0,0,0.75)';ctx.fillRect(x,MT+4,tw+10,22);ctx.fillStyle='#fff';ctx.fillText(t,x+5,MT+20)};
+    if(S.cmp==='raw')lab('1  BEFORE (raw amplitude). Press B to switch back',ML+6);
+    else{const fx=v.ox+S.sec.nx*v.sx*(+$('cmpPos').value/100);lab('1  BEFORE (raw)',Math.max(ML+6,fx-140));lab('2  AFTER: '+aname.slice(0,40),fx+6)}}
   // interpretation
   for(let n=0;n<S.items.length;n++){
     const it=S.items[n];if(it.visible===false)continue;const here=ptsHere(it);if(!here.length)continue;
@@ -1237,7 +1249,15 @@ function imgToDepth(c){
     for(let k=0;k<3;k++)im.data[d+k]=src[s0+k]*(1-f)+src[s1+k]*f;im.data[d+3]=255}
   og.putImageData(im,0,0);return o}
 const _renderImage0=renderImage;
-renderImage=function(){_renderImage0();if(depthOn())S.img=imgToDepth(S.img)};
+renderImage=function(){_renderImage0();
+  S.imgRaw=null;
+  if(S.cmp&&S.cmp!=='off'&&S.attr&&S.attr!=='amp'&&S.sec){const img=S.img,at=S.attr,info=$('attrInfo').textContent;S.attr='amp';_renderImage0();S.imgRaw=S.img;S.img=img;S.attr=at;$('attrInfo').textContent=info}
+  if(depthOn()){S.img=imgToDepth(S.img);if(S.imgRaw)S.imgRaw=imgToDepth(S.imgRaw)}};
+S.cmp='off';
+function cmpSet(m){S.cmp=m;$('cmpMode').value=m;if(S.sec){renderImage();draw()}}
+$('cmpMode').onchange=e=>cmpSet(e.target.value);
+$('cmpPos').oninput=()=>draw();
+document.addEventListener('keydown',e=>{if((e.key==='b'||e.key==='B')&&!/INPUT|SELECT|TEXTAREA/.test((e.target.tagName||''))&&S.vmode==='sec'){cmpSet(S.cmp==='raw'?'off':'raw')}});
 /* depth for any (il, xl, twt) from the velocity cube; null if no velocity */
 async function velDepthAt(il,xl,tms){
   if(!VEL.seg)return null;const m=S.segy,a=Math.round((il-m.il0)/m.ilStep),b=Math.round((xl-m.xl0)/m.xlStep);
@@ -1412,6 +1432,7 @@ $('avoBtn').onclick=avoShow;
   if(_vt){VEL.type=_vt;$('velType').value=_vt;await velSetFile(await mkVel(_vt));
     if(_tok.includes('depth')){VEL.axis='depth';$('velAxis').value='depth';await showSection(false)}
     const bm=h.match(/bin=(\d+)/);if(bm){$('binIL').value=bm[1];$('binXL').value=bm[1]}}
+  if(_tok.includes('cmpsplit')||_tok.includes('cmpraw')){S.type='il';S.k=30;S.cmp=_tok.includes('cmpraw')?'raw':'split';$('cmpMode').value=S.cmp;await showSection(true)}
   if(h.includes('picks')){
     S.items=[];S.sel=-1;addItem('horizon');addItem('horizon');addItem('fault');
     const tOf=(L,i,j)=>{const base=[40,75,110,150,185,215][L];const dip=0.18*j-0.12*i+6*Math.sin(j/14+L)+(L%2?4:-3)*Math.cos(i/11);const th=(0.55*j+0.35*i)>38?9:0;return Math.round(base+dip*0.6+th)*s.dt};
