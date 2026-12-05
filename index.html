@@ -1525,7 +1525,7 @@ function makeDemoLasText(i0,j0){
   const layers=[40,75,110,150,185,215],ns=260,dtms=4;
   const V=[2400,2000,2600,2150,2750,2300,2900];
   const tl=layers.map((b,L)=>{const dip=0.18*j0-0.12*i0+6*Math.sin(j0/14+L)+(L%2?4:-3)*Math.cos(i0/11);const th=(0.55*j0+0.35*i0)>38?9:0;return Math.round(b+dip*0.6+th)*dtms});
-  const step=0.5,rows=[];let z=0,t=0,k=0,seed=11;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647-0.5};
+  const step=0.5,rows=[],zl=[];let qi=0,z=0,t=0,k=0,seed=11;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647-0.5};
   const KB=25;let dKB=0;
   // depth below KB; velocity from interval index by TWT
   const vAt=tw=>{let q=0;while(q<tl.length&&tw>=tl[q])q++;return V[q]};
@@ -1535,14 +1535,44 @@ function makeDemoLasText(i0,j0){
     const gr=60+30*(((vAt(t)-2000)/900))+rnd()*8;
     rows.push([d+0,dt+rnd()*0.4,rho+rnd()*4,gr,0.35-0.1*((v-2000)/900)+rnd()*0.01]);
     // advance TWT by depth step (two-way)
-    t+=step/v*2000;}
+    t+=step/v*2000;while(qi<tl.length&&t>=tl[qi]){zl.push(d+step);qi++}}
   const H=['~VERSION INFORMATION',' VERS.                  2.0   : CWLS LOG ASCII STANDARD - VERSION 2.0',' WRAP.                   NO   : One line per depth step','~WELL INFORMATION',
     ' STRT.M '+rows[0][0].toFixed(2)+'  : START DEPTH',' STOP.M '+rows[rows.length-1][0].toFixed(2)+'  : STOP DEPTH',' STEP.M '+step+'  : STEP',' NULL. -999.25 : NULL VALUE',
     ' WELL. GENERATED-TEST-WELL-1 : WELL (generated to match the demo cube, not real data)',' UWI . GEN-0001 : UWI',' FLD . DEMO : FIELD',' XCOORD.M 700000.0 : X (generated)',' YCOORD.M 3550000.0 : Y (generated)',
     '~CURVE INFORMATION',' DEPT.M : MEASURED DEPTH BELOW KB',' DT  .US/M : Sonic (generated)',' RHOB.K/M3 : Bulk density (generated)',' GR  .GAPI : Gamma ray (generated)',' NPHI.V/V : Neutron porosity (generated)',
     '~PARAMETER INFORMATION',' EKB .M '+KB+' : Kelly bushing elevation (generated)','~A'];
   const body=rows.map(r=>r.map((v,i)=>v.toFixed(i===0?2:3)).join(' '));
-  return {text:H.concat(body).join('\n')+'\n',tl,V,il:i0,xl:j0}}
+  return {text:H.concat(body).join('\n')+'\n',tl,V,zl,il:i0,xl:j0}}
+/* ---------- wells: deviation survey + tops ---------- */
+function numRows(text,minCols){const out=[];for(const raw of text.replace(/\r/g,'').split('\n')){const l=raw.trim();if(!l||l[0]==='#'||l[0]==='~')continue;const t=l.split(/[\s,;\t]+/).filter(x=>x!=='');if(t.length<minCols)continue;const v=t.slice(0,minCols).map(Number);if(v.every(isFinite))out.push(v)}return out}
+function minCurv(rows,x0,y0){ // rows [md,incDeg,aziDeg]; returns {md,inc,azi,tvd,x,y} (x=east,y=north offsets added to x0,y0)
+  const d2r=Math.PI/180;let st=rows.slice().sort((a,b)=>a[0]-b[0]);
+  if(st.length<1)throw new Error('Deviation: no numeric rows (need MD, inclination, azimuth)');
+  if(st[0][0]>0)st.unshift([0,Math.abs(st[0][1])<0.01?0:st[0][1],st[0][2]]);
+  const o={md:[st[0][0]],inc:[st[0][1]],azi:[st[0][2]],tvd:[st[0][0]],x:[x0||0],y:[y0||0]};
+  for(let i=1;i<st.length;i++){const dm=st[i][0]-st[i-1][0],i1=st[i-1][1]*d2r,i2=st[i][1]*d2r,a1=st[i-1][2]*d2r,a2=st[i][2]*d2r;
+    let c=Math.cos(i2-i1)-Math.sin(i1)*Math.sin(i2)*(1-Math.cos(a2-a1));c=Math.max(-1,Math.min(1,c));const dl=Math.acos(c);const rf=dl<1e-9?1:2/dl*Math.tan(dl/2);
+    o.md.push(st[i][0]);o.inc.push(st[i][1]);o.azi.push(st[i][2]);
+    o.tvd.push(o.tvd[i-1]+dm/2*(Math.cos(i1)+Math.cos(i2))*rf);
+    o.y.push(o.y[i-1]+dm/2*(Math.sin(i1)*Math.cos(a1)+Math.sin(i2)*Math.cos(a2))*rf);
+    o.x.push(o.x[i-1]+dm/2*(Math.sin(i1)*Math.sin(a1)+Math.sin(i2)*Math.sin(a2))*rf)}
+  return o}
+function devBuild(text,layout,w){
+  if(layout==='mdxytvd'){const r=numRows(text,4).sort((a,b)=>a[0]-b[0]);if(!r.length)throw new Error('Deviation: no numeric rows (need MD, X, Y, TVD)');return {md:r.map(v=>v[0]),x:r.map(v=>v[1]),y:r.map(v=>v[2]),tvd:r.map(v=>v[3]),inc:null,azi:null}}
+  const r=numRows(text,3);return minCurv(r,w.x||0,w.y||0)}
+function lerpAt(xs,ys,x){const n=xs.length;if(n===0)return NaN;if(x<=xs[0])return ys[0]+(x-xs[0])*(n>1?(ys[1]-ys[0])/(xs[1]-xs[0]):1);if(x>=xs[n-1])return ys[n-1]+(x-xs[n-1])*(n>1?(ys[n-1]-ys[n-2])/(xs[n-1]-xs[n-2]):1);
+  let lo=0,hi=n-1;while(hi-lo>1){const m=(lo+hi)>>1;if(xs[m]<=x)lo=m;else hi=m}return ys[lo]+(ys[hi]-ys[lo])*(x-xs[lo])/(xs[hi]-xs[lo])}
+function csvSplit(l,sep){const o=[];let c='',q=false;for(const ch of l){if(ch==='"')q=!q;else if(ch===sep&&!q){o.push(c.trim());c=''}else c+=ch}o.push(c.trim());return o}
+function parseTops(text){const out=[];for(const raw of text.replace(/\r/g,'').split('\n')){const l=raw.trim();if(!l||l[0]==='#')continue;
+  let name,val;const sep=l.includes('\t')?'\t':(l.includes(',')?',':null);
+  if(sep){const t=csvSplit(l,sep);const ni=t.findIndex(s=>s!==''&&!isFinite(Number(s)));const vi=t.findIndex(s=>s!==''&&isFinite(Number(s)));if(ni<0||vi<0)continue;name=t[ni];val=Number(t[vi])}
+  else{const m=l.match(/^(.*?)\s+(-?\d+(?:\.\d+)?)\s*$/)||l.match(/^(-?\d+(?:\.\d+)?)\s+(.*)$/);if(!m)continue;if(isFinite(Number(m[2]))&&!isFinite(Number(m[1]))){name=m[1].replace(/^"|"$/g,'');val=Number(m[2])}else if(isFinite(Number(m[1]))){val=Number(m[1]);name=m[2].replace(/^"|"$/g,'')}else continue}
+  out.push({name,depth:val})}return out}
+function topsToMd(tops,type,dev,kb){ // type: md|tvd|tvdss ; returns [{name,md,tvd}]
+  return tops.map(t=>{let md,tvd;
+    if(type==='md'){md=t.depth;tvd=dev?lerpAt(dev.md,dev.tvd,md):md}
+    else{tvd=type==='tvdss'?t.depth+(kb||0):t.depth;md=dev?lerpAt(dev.tvd,dev.md,tvd):tvd}
+    return {name:t.name,md,tvd}})}
 
 const PROJ={name:'Untitled project',crs:{kind:'utm',zone:36,south:false},datasets:[],active:null,nid:1};
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -1612,7 +1642,7 @@ async function projLoadBlob(blob){
   PROJ.datasets=[];PROJ.active=null;PROJ.nid=1;PROJ.name=man.name||'Untitled project';PROJ.crs=(man.crs&&typeof man.crs==='object')?man.crs:{kind:'none'};
   for(const m of man.datasets){const b=z[m.file];if(!b)throw new Error('Missing data file: '+m.file);
     PROJ.datasets.push({id:m.id,type:m.type,name:m.name,file:new File([b],m.origName||m.id+'.sgy'),state:m.state||null,crs:m.crs||null,dims:m.dims,ns:m.ns,dt:m.dt});
-    if(m.type==='well'){const dd=PROJ.datasets[PROJ.datasets.length-1];dd.w=parseLAS(await b.text());dd.dims=wellInfoText(dd.w)}
+    if(m.type==='well'){const dd=PROJ.datasets[PROJ.datasets.length-1];dd.w=parseLAS(await b.text());dd.dims=wellInfoText(dd.w);wellRecompute(dd)}
     PROJ.nid=Math.max(PROJ.nid,+String(m.id).replace(/\D/g,'')+1)}
   const a=PROJ.datasets.find(x=>x.id===man.active)||PROJ.datasets.find(x=>x.type!=='well');
   S.segy=null;S.items=[];S.sel=-1;
@@ -1632,7 +1662,10 @@ cvPickers();
 const OKI=['#0072B2','#D55E00','#009E73','#CC79A7','#E69F00','#56B4E9','#000000'];
 const DASHES=[[],[8,4],[2,3],[10,3,2,3],[],[8,4]];
 function wellInfoText(w){return w.depthUnit+' '+(w.curves[0].data[0]).toFixed(1)+' to '+(w.curves[0].data[w.nrows-1]).toFixed(1)+' · '+(w.curves.length-1)+' curves'}
-function wellAdd(w,file,state){const d={id:'d'+(PROJ.nid++),type:'well',name:w.name,file,w,state:state||{dev:null,tops:[]},crs:null,dims:wellInfoText(w),ns:0,dt:0};PROJ.datasets.push(d);projRender();return d}
+function wellRecompute(d){const st=d.state||(d.state={});d.devErr='';d.dev=null;d.tops=[];
+  try{if(st.devText)d.dev=devBuild(st.devText,st.devLayout||'mdinclazi',d.w)}catch(e){d.devErr=e.message}
+  try{if(st.topsText)d.tops=topsToMd(parseTops(st.topsText),st.topsType||'md',d.dev,d.w.kb)}catch(e){d.devErr+=' '+e.message}}
+function wellAdd(w,file,state){const d={id:'d'+(PROJ.nid++),type:'well',name:w.name,file,w,state:state||{dev:null,tops:[]},crs:null,dims:wellInfoText(w),ns:0,dt:0};wellRecompute(d);PROJ.datasets.push(d);projRender();return d}
 async function wellLoadFile(file){const text=await file.text();const w=parseLAS(text);return wellAdd(w,file)}
 const WV={sel:[],top:null,bot:null};
 function wellShow(id){
@@ -1646,16 +1679,26 @@ function wellShow(id){
   h+='<div style="margin:6px 0;color:#9aa7b4">UWI '+esc(w.uwi||'-')+' · field '+esc(w.field||'-')+' · LAS '+esc(w.ver)+(w.wrapped?' (wrapped)':'')+' · depth unit '+w.depthUnit+' · KB '+(w.kb==null?'not in file':w.kb+' '+w.depthUnit)+' · X '+(w.x==null?'-':w.x)+' Y '+(w.y==null?'-':w.y)+' (from file header, CRS not stated in LAS; project CRS is '+esc(crsLabel(PROJ.crs))+') · NULL '+w.nullv+' · '+w.nrows+' samples</div>';
   if(/GENERATED/i.test(w.name))h+='<div style="padding:6px 10px;background:#5a3b00;color:#fff;font-weight:bold;margin:6px 0">GENERATED TEST WELL (synthetic, built to match the demo cube). Not real data.</div>';
   for(const m of w.warn)h+='<div style="padding:4px 10px;background:#6b1f1f;color:#fff;margin:4px 0">'+esc(m)+'</div>';
+  const st=d.state;h+='<div style="margin:6px 0;display:flex;gap:14px;flex-wrap:wrap;align-items:center"><span><b>Deviation survey</b> <select id="wDevLay"><option value="mdinclazi">MD, inclination, azimuth (deg)</option><option value="mdxytvd">MD, X, Y, TVD</option></select> <input type="file" id="wDevF" accept=".txt,.dev,.csv,.asc,.*"> <button id="wDevClr">Clear</button></span><span><b>Tops</b> <select id="wTopT"><option value="md">depth is MD</option><option value="tvd">depth is TVD</option><option value="tvdss">depth is TVDSS</option></select> <input type="file" id="wTopF" accept=".txt,.csv,.tops,.*"> <button id="wTopClr">Clear</button>'+(/GENERATED/i.test(w.name)?' <button id="wTopGen">Add generated test tops</button>':'')+'</span></div>';
+  h+='<div style="color:#9aa7b4;margin:4px 0">'+(d.dev?('Deviation: '+d.dev.md.length+' stations, MD '+d.dev.md[0]+' to '+d.dev.md[d.dev.md.length-1]+', TVD at last station '+d.dev.tvd[d.dev.tvd.length-1].toFixed(2)+(d.dev.inc?', max inclination '+Math.max(...d.dev.inc).toFixed(1)+' deg':'')+(st.devLayout==='mdinclazi'?' (minimum curvature, from KB, start X/Y = header X/Y)':' (X/Y/TVD as given)')):'No deviation survey: well is treated as vertical (TVD = MD).')+' | '+(d.tops.length?(d.tops.length+' tops loaded'):'No tops.')+(d.devErr?' <span style="background:#6b1f1f;color:#fff;padding:2px 6px">'+esc(d.devErr)+'</span>':'')+'</div>';
   h+='<div style="margin:6px 0">Curves: ';
   w.curves.slice(1).forEach((c,i)=>{h+='<label style="margin-right:10px"><input type="checkbox" data-c="'+esc(c.mn)+'"'+(WV.sel.includes(c.mn)?' checked':'')+'> '+esc(c.mn)+' <small>'+esc(c.unit)+(c.desc?' '+esc(c.desc):'')+'</small></label>'});
   h+='</div><div style="margin:6px 0">Depth from <input type="number" id="wTop" step="any" style="width:90px" value="'+WV.top+'"> to <input type="number" id="wBot" step="any" style="width:90px" value="'+WV.bot+'"> '+w.depthUnit+' <button id="wFit">Full range</button></div><canvas id="wCv"></canvas>';
   ov.innerHTML=h;document.body.appendChild(ov);
   ov.querySelector('#wClose').onclick=()=>ov.remove();
+  ov.querySelector('#wDevLay').value=st.devLayout||'mdinclazi';ov.querySelector('#wTopT').value=st.topsType||'md';
+  ov.querySelector('#wDevLay').onchange=e=>{st.devLayout=e.target.value;wellRecompute(d);wellShow(id)};
+  ov.querySelector('#wTopT').onchange=e=>{st.topsType=e.target.value;wellRecompute(d);wellShow(id)};
+  ov.querySelector('#wDevF').onchange=async e=>{const f=e.target.files[0];if(!f)return;st.devText=await f.text();st.devName=f.name;wellRecompute(d);wellShow(id)};
+  ov.querySelector('#wTopF').onchange=async e=>{const f=e.target.files[0];if(!f)return;st.topsText=await f.text();st.topsName=f.name;wellRecompute(d);wellShow(id)};
+  ov.querySelector('#wDevClr').onclick=()=>{st.devText='';wellRecompute(d);wellShow(id)};
+  ov.querySelector('#wTopClr').onclick=()=>{st.topsText='';wellRecompute(d);wellShow(id)};
+  const tg=ov.querySelector('#wTopGen');if(tg)tg.onclick=()=>{const zl=st.genZl||[];st.topsText=zl.map((z,i)=>'Generated layer '+(i+1)+', '+z.toFixed(1)).join('\n');st.topsType='md';wellRecompute(d);wellShow(id)};
   ov.querySelectorAll('[data-c]').forEach(e=>e.onchange=()=>{WV.sel=[...ov.querySelectorAll('[data-c]')].filter(x=>x.checked).map(x=>x.dataset.c).slice(0,6);wellShow(id)});
   ov.querySelector('#wTop').onchange=ov.querySelector('#wBot').onchange=()=>{WV.top=+ov.querySelector('#wTop').value;WV.bot=+ov.querySelector('#wBot').value;wellShow(id)};
   ov.querySelector('#wFit').onclick=()=>{WV.top=lo;WV.bot=hi;wellShow(id)};
-  wellDraw(ov.querySelector('#wCv'),w)}
-function wellDraw(cvs,w){
+  wellDraw(ov.querySelector('#wCv'),w,d)}
+function wellDraw(cvs,w,d){
   const sel=WV.sel.map(m=>w.curves.find(c=>c.mn===m)).filter(Boolean),TW=170,LW=64,HH=70,PH=620;
   cvs.width=LW+Math.max(1,sel.length)*TW+10;cvs.height=HH+PH+10;cvs.style.cssText='position:static;width:'+cvs.width+'px;height:'+cvs.height+'px;display:block;background:#10141a';
   const g=cvs.getContext('2d');g.fillStyle='#10141a';g.fillRect(0,0,cvs.width,cvs.height);
@@ -1677,10 +1720,11 @@ function wellDraw(cvs,w){
     for(let i=0;i<w.nrows;i++){const z=dep[i],v=c.data[i];if(z<top||z>bot||!isFinite(v)){pen=false;continue}
       const px=x0+(v-mn)/(mx-mn)*(x1-x0),py=y(z);if(!pen){g.moveTo(px,py);pen=true}else g.lineTo(px,py)}
     g.stroke();g.setLineDash([])});
+  for(const t of (d&&d.tops)||[]){if(t.md<top||t.md>bot)continue;const yy=y(t.md);g.strokeStyle='#ffffff';g.lineWidth=1.5;g.setLineDash([3,3]);g.beginPath();g.moveTo(LW-4,yy);g.lineTo(LW+Math.max(1,sel.length)*TW-8,yy);g.stroke();g.setLineDash([]);g.fillStyle='#ffffff';g.textAlign='left';g.font='bold 11px sans-serif';g.fillText('\u25B6 '+t.name+' MD '+t.md.toFixed(1)+(Math.abs(t.tvd-t.md)>0.05?' / TVD '+t.tvd.toFixed(1):''),LW+4,yy-3)}
 }
 $('projLas').onclick=()=>$('projLasFile').click();
 $('projLasFile').onchange=async e=>{const fs=[...e.target.files];e.target.value='';for(const f of fs){try{const d=await wellLoadFile(f);status('Well added: '+d.name)}catch(er){console.error(er);status('Cannot read LAS: '+er.message)}}};
-$('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(parseLAS(g.text),new File([g.text],'generated_test_well.las'),{dev:null,tops:[]});d.genTL=g.tl;wellShow(d.id)};
+$('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(parseLAS(g.text),new File([g.text],'generated_test_well.las'),{genZl:g.zl});wellShow(d.id)};
 
 
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
@@ -1778,7 +1822,14 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     PROJ.datasets=[];PROJ.active=null;S.segy=null;S.items=[];await projLoadBlob(blob);
     const w2=PROJ.datasets.find(x=>x.type==='well');c.after=w2?{n:PROJ.datasets.length,nrows:w2.w.nrows,x:w2.w.x,kb:w2.w.kb,same:w2.w.curves[3].data[1000]===wd.w.curves[3].data[1000]}:null;c.activeIsSeismic=PROJ.active&&PROJ.datasets.find(x=>x.id===PROJ.active).type;
     window.WELLCHK=c}
-  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'');
+  if(_tok.includes('devtest')){const c={};$('projLasDemo').click();document.getElementById('wellOv')&&document.getElementById('wellOv').remove();
+    const wd=PROJ.datasets.find(x=>x.type==='well'),st=wd.state;st.devLayout='mdinclazi';st.devText='MD,INCL,AZIM\n0,0,0\n300,30,0\n600,30,0\n';st.topsText='A, 400\n"B, deep",546.287';st.topsType='tvd';wellRecompute(wd);
+    c.tvd600=+wd.dev.tvd[2].toFixed(3);c.tops=wd.tops.map(t=>t.name+':'+t.md.toFixed(2)+'/'+t.tvd.toFixed(2)).join(' | ');c.genTops=(st.genZl||[]).length;
+    const {blob}=await projBuild();PROJ.datasets=[];PROJ.active=null;S.segy=null;S.items=[];await projLoadBlob(blob);
+    const w2=PROJ.datasets.find(x=>x.type==='well');c.reload={tvd600:w2.dev?+w2.dev.tvd[2].toFixed(3):null,tops:w2.tops.length,type:w2.state.topsType};
+    wellShow(w2.id);st.topsText=null;w2.state.topsText=(w2.state.genZl||[]).map((z,i)=>'Generated layer '+(i+1)+', '+z.toFixed(1)).join('\n');w2.state.topsType='md';w2.state.devText='';wellRecompute(w2);wellShow(w2.id);c.shownTops=w2.tops.length;
+    window.DEVCHK=c}
+  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'');
 })();
 </script>
 </body>
