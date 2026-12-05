@@ -69,7 +69,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="hint" id="palNote"></div>
     <div class="row"><label>Attribute palette</label><select id="apal"></select></div>
     <div class="hint" id="apalNote"></div>
-    <div class="row"><label>Attribute</label><select id="attr"><option value="amp">Amplitude</option><option value="env">Envelope</option><option value="rms">RMS amplitude</option><option value="sim">Similarity (trace to trace)</option><option value="ifr">Instantaneous frequency</option><option value="phs">Instantaneous phase</option><option value="cph">Cosine of phase</option><option value="swt">Sweetness (envelope / sqrt freq)</option><option value="rai">Relative acoustic impedance (integrated trace)</option><option value="spf">Spectral: single frequency (f2)</option><option value="dom">Spectral: dominant frequency (10 to 80 Hz)</option><option value="rgb">Spectral: RGB blend of f1, f2, f3</option><option value="edg">Edge detection (envelope gradient)</option></select></div>
+    <div class="row"><label>Attribute</label><select id="attr"><option value="amp">Amplitude</option><option value="env">Envelope</option><option value="rms">RMS amplitude</option><option value="sim">Similarity (trace to trace)</option><option value="ifr">Instantaneous frequency</option><option value="phs">Instantaneous phase</option><option value="cph">Cosine of phase</option><option value="swt">Sweetness (envelope / sqrt freq)</option><option value="rai">Relative acoustic impedance (integrated trace)</option><option value="spf">Spectral: single frequency (f2)</option><option value="dom">Spectral: dominant frequency (10 to 80 Hz)</option><option value="rgb">Spectral: RGB blend of f1, f2, f3</option><option value="edg">Edge detection (envelope gradient)</option><option value="agc">AGC gain (windowed, not for AVO)</option><option value="bp">Bandpass filter f1 to f3 Hz</option><option value="ssm">Structure-oriented smoothing (dip-steered median, fault-preserving)</option><option value="med">Median filter 3x3 (noise reduction)</option></select></div>
     <div class="hint" id="attrInfo"></div>
     <div class="row"><label>Freq Hz</label>f1<input type="number" id="f1" value="15" style="width:50px">f2<input type="number" id="f2" value="30" style="width:50px">f3<input type="number" id="f3" value="50" style="width:50px"></div>
     <div class="row"><label><input type="checkbox" id="flat"> Flatten on selected horizon</label></div>
@@ -353,14 +353,61 @@ function flatInfo(){if(!S.flat||!S.segy||!S.sec)return null;const it=mapHorizon(
 function dispData(){const f=flatInfo();if(!f)return S.sec.data;const {nx,data}=S.sec,ns=S.segy.ns;const out=new Float32Array(data.length);
   for(let x=0;x<nx;x++){const sh=f.th[x]-f.T0;for(let t=0;t<ns;t++){const u=t+sh,u0=Math.floor(u),fr=u-u0;const a=u0>=0&&u0<ns?data[x*ns+u0]:0,b=u0+1>=0&&u0+1<ns?data[x*ns+u0+1]:0;out[x*ns+t]=a*(1-fr)+b*fr}}return out}
 const FIXED={sim:1,phs:1,cph:1,ifr:1,dom:1};
+/* PROC: signed, amplitude-like processed outputs. They display with the main palette and a bipolar -1..1 mapping, like amplitude. */
+const PROC={agc:1,bp:1,ssm:1,med:1};
+const PROCINFO={agc:'AGC: automatic gain control. Each sample is divided by the RMS amplitude in a window around it, so weak and strong zones show alike. Not for amplitude interpretation (AVO). Signed output, main palette.',bp:'Bandpass filter: keeps f1 to f3 Hz (set in Freq Hz), zero-phase FIR (Hamming window). Signed output, main palette.',ssm:'Structure-oriented smoothing: dip-steered median filter. It estimates local dip between neighbouring traces, smooths along the reflector, and skips neighbours whose local correlation is poor, so faults are preserved or enhanced. Signed output, main palette.',med:'Median filter 3 by 3 samples: removes isolated noise spikes, keeps steps. Signed output, main palette.'};
 function fval(id){return Math.max(2,Math.min(0.9/(2*S.segy.dt/1000),+$(id).value||30))}
 function morletMag(data,nx,ns,f){const dt=S.segy.dt/1000,sg=5/(2*Math.PI*f)/dt;const hw=Math.min(60,Math.ceil(3*sg));const kc=[],ks=[];for(let k=-hw;k<=hw;k++){const w=Math.exp(-k*k/(2*sg*sg)),ph=2*Math.PI*f*k*dt;kc.push(w*Math.cos(ph));ks.push(w*Math.sin(ph))}
   const out=new Float32Array(nx*ns);for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let re=0,im=0;for(let k=-hw;k<=hw;k++){const u=t+k;if(u<0||u>=ns)continue;const d=data[o+u];re+=d*kc[k+hw];im+=d*ks[k+hw]}out[o+t]=Math.hypot(re,im)/(hw+1)}}return out}
 const DOMF=[10,20,30,40,50,60,70,80];
 function hilb(data,nx,ns){const H=[];const Lh=15;for(let k=-Lh;k<=Lh;k++)H.push(k&1?2/(Math.PI*k)*(0.54+0.46*Math.cos(Math.PI*k/(Lh+1))):0);
   const hh=new Float32Array(nx*ns);for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let h=0;for(let k=-Lh;k<=Lh;k++){const u=t-k;if(u>=0&&u<ns)h+=H[k+Lh]*data[o+u]}hh[o+t]=h}}return hh}
+/* local dip between consecutive traces: best integer shift (samples per trace) by normalized correlation */
+function dipField(data,nx,ns){
+  const DMAX=3,W=8;
+  const dip=new Float32Array(nx*ns),cf=new Float32Array(nx*ns);
+  for(let x=0;x<nx-1;x++){const o1=x*ns,o2=(x+1)*ns;
+    for(let t=0;t<ns;t++){
+      let bd=0,bc=-1;
+      for(let d=-DMAX;d<=DMAX;d++){
+        let ab=0,aa=0,bb=0;
+        for(let k=-W;k<=W;k++){const u=t+k;if(u<0||u>=ns)continue;const v=u+d;if(v<0||v>=ns)continue;
+          const a=data[o1+u],b=data[o2+v];ab+=a*b;aa+=a*a;bb+=b*b}
+        const den=Math.sqrt(aa*bb);const c=den>0?ab/den:0;
+        if(c>bc){bc=c;bd=d}}
+      dip[o1+t]=bd;cf[o1+t]=Math.max(0,bc)}}
+  for(let t=0;t<ns;t++){dip[(nx-1)*ns+t]=dip[(nx-2)*ns+t];cf[(nx-1)*ns+t]=cf[(nx-2)*ns+t]}
+  return {dip,cf}}
 function computeAttr(kind,data,nx,ns){
   const out=new Float32Array(nx*ns);
+  if(kind==='agc'){const w=Math.max(5,Math.round(ns/16));
+    for(let x=0;x<nx;x++){const o=x*ns;
+      const pw=new Float64Array(ns+1);for(let t=0;t<ns;t++)pw[t+1]=pw[t]+data[o+t]*data[o+t];
+      for(let t=0;t<ns;t++){const a=Math.max(0,t-w),b=Math.min(ns-1,t+w);const rms=Math.sqrt((pw[b+1]-pw[a])/(b-a+1));out[o+t]=data[o+t]/(rms+1e-9)}}
+    return out}
+  if(kind==='bp'){const dt=S.segy.dt/1000,nyq=1/(2*dt);
+    const fl=Math.max(0.02,Math.min(Math.min(fval('f1'),fval('f3'))/nyq,0.9)),fh=Math.max(fl+0.02,Math.min(Math.max(fval('f1'),fval('f3'))/nyq,0.98));
+    const M=Math.min(64,Math.max(16,Math.round(3/fl)));const h=new Float64Array(2*M+1);
+    for(let k=-M;k<=M;k++){const win=0.54+0.46*Math.cos(Math.PI*k/(M+1));
+      const lp=f=>k===0?2*f:Math.sin(2*Math.PI*f*k)/(Math.PI*k);
+      h[k+M]=win*(lp(fh)-lp(fl))}
+    for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let s=0;for(let k=-M;k<=M;k++){const u=t+k;if(u>=0&&u<ns)s+=h[k+M]*data[o+u]}out[o+t]=s}}
+    return out}
+  if(kind==='ssm'){const F=dipField(data,nx,ns),dip=F.dip,cf=F.cf;const R=3;const buf=[];
+    for(let x=0;x<nx;x++){const o=x*ns;
+      for(let t=0;t<ns;t++){
+        buf.length=0;
+        for(let dx=-R;dx<=R;dx++){const x2=x+dx;if(x2<0||x2>=nx)continue;
+          if(dx!==0){const xa=Math.min(x,x2);const ci=xa*ns+Math.max(0,Math.min(ns-1,t));if(cf[ci]<0.45)continue}
+          const u=Math.round(t+dip[o+t]*dx);if(u<0||u>=ns)continue;
+          buf.push(data[x2*ns+u])}
+        if(!buf.length){out[o+t]=data[o+t];continue}
+        buf.sort((a,b)=>a-b);out[o+t]=buf[buf.length>>1]}}
+    return out}
+  if(kind==='med'){const buf=[];for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){buf.length=0;
+    for(let dx=-1;dx<=1;dx++){const x2=x+dx;if(x2<0||x2>=nx)continue;const o2=x2*ns;
+      for(let ddt=-1;ddt<=1;ddt++){const u=t+ddt;if(u<0||u>=ns)continue;buf.push(data[o2+u])}}
+    buf.sort((a,b)=>a-b);out[o+t]=buf[buf.length>>1]}}return out}
   if(kind==='spf')return morletMag(data,nx,ns,fval('f2'));
   if(kind==='rgb'){const a=morletMag(data,nx,ns,fval('f1')),b=morletMag(data,nx,ns,fval('f2')),c=morletMag(data,nx,ns,fval('f3'));for(let i=0;i<out.length;i++)out[i]=a[i]+b[i]+c[i];return out}
   if(kind==='dom'){const best=new Float32Array(nx*ns).fill(-1);for(let q=0;q<DOMF.length;q++){const m=morletMag(data,nx,ns,Math.min(DOMF[q],fval('f3')>0?DOMF[q]:DOMF[q]));for(let i=0;i<out.length;i++)if(m[i]>best[i]){best[i]=m[i];out[i]=q/(DOMF.length-1)}}return out}
@@ -386,6 +433,8 @@ function computeAttr(kind,data,nx,ns){
     const den=aa+bb;acc+=den>0?Math.max(0,2*ab/den):0;n++}out[o+t]=n?acc/n:0}}}
   return out}
 function renderImage(){
+  if(S.attr&&PROC[S.attr]&&S.sec){const nx=S.sec.nx,ns=S.segy.ns,data=dispData();const P=computeAttr(S.attr,data,nx,ns);
+    renderImageAmp(P);$('attrInfo').textContent=PROCINFO[S.attr];return}
   if(S.attr==='rgb'&&S.sec){const nx=S.sec.nx,ns=S.segy.ns,data=dispData();const ch=['f1','f2','f3'].map(id=>morletMag(data,nx,ns,fval(id)));const nm=ch.map(a=>clipOf(a)||1);const gk=(+$('gain').value/1.6);
     const c=document.createElement('canvas');c.width=nx;c.height=ns;const g=c.getContext('2d');const im=g.createImageData(nx,ns);
     for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){const o=(t*nx+x)*4,i=x*ns+t;for(let k=0;k<3;k++){let v=ch[k][i]/nm[k]*gk;im.data[o+k]=Math.round(255*(v>1?1:v))}im.data[o+3]=255}
@@ -398,11 +447,12 @@ function renderImage(){
     $('attrInfo').textContent={env:'Envelope: instantaneous amplitude, dark = weak, yellow = strong.',rms:'RMS amplitude in an 11-sample window, dark = weak, yellow = strong.',spf:'Spectral magnitude at f2 (Hz), Morlet wavelet, yellow = strong at that frequency (tuning/frequency slice).',dom:'Dominant frequency among 10 to 80 Hz (step 10): dark = 10 Hz, yellow = 80 Hz.',ifr:'Instantaneous frequency, 0 Hz (dark) to Nyquist (yellow), smoothed.',phs:'Instantaneous phase, -180 (dark) to +180 degrees (yellow).',cph:'Cosine of phase, -1 (dark) to +1 (yellow). Continuous events.',swt:'Sweetness: envelope divided by the square root of frequency, yellow = high.',rai:'Relative acoustic impedance: absolute running sum of the trace (no low-frequency model), yellow = high.',edg:'Edge detection: gradient of the envelope, yellow = sharp change.',sim:'Similarity: 1 (yellow) = neighbouring traces match, 0 (dark blue) = they differ, e.g. at faults.'}[S.attr];return}
   $('attrInfo').textContent='';
   return renderImageAmp()}
-function renderImageAmp(){
-  const nx=S.sec.nx,ns=S.segy.ns,data=dispData();
+function renderImageAmp(P){
+  const nx=S.sec.nx,ns=S.segy.ns,data=P||dispData();
+  const cl=P?(clipOf(P)||1):S.clip;
   const c=document.createElement('canvas');c.width=nx;c.height=ns;
   const g=c.getContext('2d');const im=g.createImageData(nx,ns);
-  const L=PALS[S.pal];const gain=+$('gain').value/S.clip;
+  const L=PALS[S.pal];const gain=+$('gain').value/cl;
   for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){
     let v=data[x*ns+t]*gain;v=v<-1?-1:v>1?1:v;const q=Math.round((v+1)*127.5);
     const o=(t*nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
@@ -525,7 +575,7 @@ async function ensureHS(){
     for(let j=0;j<s.nXL;j++){const t=gr.v[i*s.nXL+j];if(isNaN(t))continue;const k=Math.max(0,Math.min(s.ns-1,Math.round(t/s.dt)));vals[i*s.nXL+j]=A[j*s.ns+k]}}
   let mx=0;const tmp=[];for(const v of vals)if(!isNaN(v))tmp.push(Math.abs(v));tmp.sort((a,b)=>a-b);mx=tmp[Math.floor(tmp.length*0.98)]||1;
   const c=document.createElement('canvas');c.width=s.nXL;c.height=s.nIL;const g=c.getContext('2d');const im=g.createImageData(s.nXL,s.nIL);
-  const amp=!S.attr||S.attr==='amp';const L=amp?PALS[S.pal]:PALS[S.apal||'civ'];const gain=(+$('gain').value/1.6)/mx;
+  const amp=!S.attr||S.attr==='amp'||!!PROC[S.attr];const L=amp?PALS[S.pal]:PALS[S.apal||'civ'];const gain=(+$('gain').value/1.6)/mx;
   for(let i=0;i<vals.length;i++){const o=i*4;if(isNaN(vals[i])){im.data[o+3]=0;continue}
     let v=vals[i]*(amp?+$('gain').value/mx:(FIXED[S.attr]?1:gain));v=amp?(v<-1?-1:v>1?1:v):(v<0?0:v>1?1:v);const q=Math.round(amp?(v+1)*127.5:v*255);
     im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
@@ -584,7 +634,8 @@ async function ensure3D(){
     if(!t||t.k!==k||t.pal!==S.pal||t.gain!==g||t.file!==s||t.at!==at||t.ap!==S.apal){
       const sec=await s.section(ty,k);
       if(k!==(ty==='il'?S.ilK:S.xlK))return;
-      let img;if(at==='amp')img=imgFromData(sec.nx,s.ns,(x,t2)=>sec.data[x*s.ns+t2],clipOf(sec.data));
+      let img;
+      if(at==='amp'||PROC[at]){const A=at==='amp'?sec.data:computeAttr(at,sec.data,sec.nx,s.ns);img=imgFromData(sec.nx,s.ns,(x,t2)=>A[x*s.ns+t2],clipOf(A))}
       else{const A=computeAttr(at,sec.data,sec.nx,s.ns);const nrm=FIXED[at]?1:(clipOf(A)||1);const c=document.createElement('canvas');c.width=sec.nx;c.height=s.ns;const gg=c.getContext('2d');const im=gg.createImageData(sec.nx,s.ns);const L=PALS[S.apal||'civ'];const gn=FIXED[at]?1:(g/1.6)/nrm;
         for(let y=0;y<s.ns;y++)for(let x=0;x<sec.nx;x++){let v=A[x*s.ns+y]*gn;v=v<0?0:v>1?1:v;const q=Math.round(v*255),o=(y*sec.nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
         gg.putImageData(im,0,0);img=c}
@@ -1018,7 +1069,7 @@ setLang('en');setMode('pick');
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
   await loadFile(makeDemoSegy());
   const s=S.segy;
-  for(const a of ['spf','dom','rgb','env','rms','sim','ifr','phs','cph','swt','rai','edg'])if(h.replace('#','').split(',').includes(a)){S.attr=a;$('attr').value=a}
+  for(const a of ['spf','dom','rgb','env','rms','sim','ifr','phs','cph','swt','rai','edg','agc','bp','ssm','med'])if(h.replace('#','').split(',').includes(a)){S.attr=a;$('attr').value=a}
   const pm=h.match(/pal=(\w+)/);if(pm){S.pal=pm[1];$('pal').value=pm[1];$('pal').onchange({target:$('pal')})}
   const am=h.match(/apal=(\w+)/);if(am){$('apal').value=am[1];$('apal').onchange({target:$('apal')})}
   if(h.includes('flat')){S.flat=true;$('flat').checked=true}
