@@ -27,6 +27,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 .item.sel{border-color:var(--acc);background:#16222e}
 .item input[type=text]{width:92px;padding:3px 6px}
 .item small{color:var(--mut)}
+#projList .item{flex-wrap:wrap}#projList .item input[type=text]{flex:1;min-width:80px;width:auto}
 #drop{border:2px dashed #46525f;border-radius:8px;padding:10px;text-align:center;color:var(--mut)}
 #drop.over{border-color:var(--acc);color:var(--txt)}
 .tabs button{border-radius:0}.tabs button:first-child{border-radius:6px 0 0 6px}.tabs button:last-child{border-radius:0 6px 6px 0}
@@ -49,6 +50,14 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 </header>
 <main>
 <aside>
+  <section id="panelProj">
+    <h2>Project</h2>
+    <div class="row"><label>Name</label><input type="text" id="projName" style="width:150px"></div>
+    <div class="row"><label>CRS</label><input type="text" id="projCrs" style="width:150px" placeholder="e.g. EPSG:2039 or unspecified"></div>
+    <div class="row"><button id="projSave">Save project</button><button id="projOpen">Open project</button><button id="projNew">New</button><input type="file" id="projFile" hidden accept=".seisproj,.zip"></div>
+    <div id="projList" style="margin-top:6px"></div>
+    <div class="hint">A project holds several datasets and your picks. It is saved as one .seisproj file (a zip: project.json plus the original SEG-Y files). Everything stays on your computer. Velocity cubes are not saved in the project yet.</div>
+  </section>
   <section>
     <div id="drop"></div>
     <div class="row" style="margin-top:6px"><label id="t_hb"></label>
@@ -313,7 +322,7 @@ function nxOf(){return S.type==='il'?S.segy.nXL:S.segy.nIL}
 function xNumOf(i){return S.type==='il'?xlNum(i):ilNum(i)}
 
 /* ---------- loading ---------- */
-async function loadFile(file){
+async function loadFileCore(file){
   try{
     status(T('reading'));
     const sg=new Segy(file);
@@ -335,6 +344,7 @@ async function loadFile(file){
     status(file.name);
   }catch(e){console.error(e);status(T('badfile')+' ('+e.message+')')}
 }
+async function loadFile(file){projStash();await loadFileCore(file);if(S.segy&&S.segy.file===file){const had=PROJ.datasets.find(x=>x.file===file);const d=projRegister(file);if(had&&had.state){applyState(had.state);draw()}}}
 function updateInfo(){const s=S.segy;if(!s){$('info').textContent=T('noData');return}
   $('info').textContent=I18N[lang].info({n:s.n,ns:s.ns,dt:s.dt,fmt:s.fmt,is3d:s.is3d,nIL:s.nIL,nXL:s.nXL})}
 function updateControls(){
@@ -1405,6 +1415,88 @@ async function avoShow(){
 }
 $('avoBtn').onclick=avoShow;
 /* test hook for automated screenshots: #demo[,xl][,picks][,map][,3d] */
+/* ---------- project container (stage 1) ---------- */
+const PROJ={name:'Untitled project',crs:'',datasets:[],active:null,nid:1};
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+async function crcOfBlob(b){let c=0xFFFFFFFF;const CH=8<<20;for(let o=0;o<b.size;o+=CH){const u=new Uint8Array(await b.slice(o,o+CH).arrayBuffer());for(let i=0;i<u.length;i++)c=CRC_T[(c^u[i])&255]^(c>>>8)}return (c^0xFFFFFFFF)>>>0}
+const _enc=new TextEncoder(),_dec=new TextDecoder();
+async function zipBuild(entries){ // entries:[{name,blob}] stored (no compression), standard ZIP
+  const parts=[],cen=[];let off=0;
+  for(const e of entries){const nm=_enc.encode(e.name),crc=await crcOfBlob(e.blob),sz=e.blob.size;
+    if(sz>0xFFFFFFF0)throw new Error('File too large for this zip writer: '+e.name);
+    const lh=new DataView(new ArrayBuffer(30));lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(8,0,true);lh.setUint16(10,0,true);lh.setUint16(12,0x21,true);lh.setUint32(14,crc,true);lh.setUint32(18,sz,true);lh.setUint32(22,sz,true);lh.setUint16(26,nm.length,true);lh.setUint16(28,0,true);
+    parts.push(lh.buffer,nm,e.blob);
+    const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(10,0,true);ch.setUint16(12,0,true);ch.setUint16(14,0x21,true);ch.setUint32(16,crc,true);ch.setUint32(20,sz,true);ch.setUint32(24,sz,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,off,true);
+    cen.push(ch.buffer,nm);off+=30+nm.length+sz}
+  let cs=0;for(const c of cen)cs+=c.byteLength;
+  const ee=new DataView(new ArrayBuffer(22));ee.setUint32(0,0x06054b50,true);ee.setUint16(8,entries.length,true);ee.setUint16(10,entries.length,true);ee.setUint32(12,cs,true);ee.setUint32(16,off,true);
+  return new Blob([...parts,...cen,ee.buffer],{type:'application/zip'})}
+async function zipRead(blob){ // returns {name:Blob}; supports stored + deflate
+  const tail=new DataView(await blob.slice(Math.max(0,blob.size-70000)).arrayBuffer());let p=-1;
+  for(let i=tail.byteLength-22;i>=0;i--)if(tail.getUint32(i,true)===0x06054b50){p=i;break}
+  if(p<0)throw new Error('Not a project file (no zip directory)');
+  const n=tail.getUint16(p+10,true),cso=tail.getUint32(p+16,true),csz=tail.getUint32(p+12,true);
+  const dir=new DataView(await blob.slice(cso,cso+csz).arrayBuffer());let q=0;const out={};
+  for(let k=0;k<n;k++){if(dir.getUint32(q,true)!==0x02014b50)throw new Error('Bad zip directory');
+    const meth=dir.getUint16(q+10,true),csize=dir.getUint32(q+20,true),nl=dir.getUint16(q+28,true),el=dir.getUint16(q+30,true),cl=dir.getUint16(q+32,true),lo=dir.getUint32(q+42,true);
+    const name=_dec.decode(new Uint8Array(dir.buffer,q+46,nl));
+    const lh=new DataView(await blob.slice(lo,lo+30).arrayBuffer());const ds=lo+30+lh.getUint16(26,true)+lh.getUint16(28,true);
+    let b=blob.slice(ds,ds+csize);
+    if(meth===8){if(typeof DecompressionStream==='undefined')throw new Error('This browser cannot read compressed zip entries');b=await new Response(b.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob()}
+    else if(meth!==0)throw new Error('Unsupported zip method '+meth);
+    out[name]=b;q+=46+nl+el+cl}
+  return out}
+function projStash(){const d=PROJ.datasets.find(x=>x.id===PROJ.active);if(d&&S.segy&&d.file===S.segy.file)d.state=stateObj()}
+function projKind(sg){return sg.is3d?'seismic3d':'seismic2d'}
+function projRegister(file){const sg=S.segy;let d=PROJ.datasets.find(x=>x.file===file);
+  if(!d){d={id:'d'+(PROJ.nid++),type:projKind(sg),name:file.name.replace(/\.(sgy|segy)$/i,''),file,state:null,dims:sg.is3d?sg.nIL+'×'+sg.nXL+' tr':sg.n+' tr',ns:sg.ns,dt:sg.dt};PROJ.datasets.push(d)}
+  PROJ.active=d.id;projRender();return d}
+function projRender(){
+  const L=$('projList');if(!L)return;L.innerHTML='';
+  if(!PROJ.datasets.length){L.innerHTML='<div class="hint">No datasets yet. Open a SEG-Y file or the demo cube; every file you open is added here.</div>'}
+  for(const d of PROJ.datasets){const r=document.createElement('div');r.className='item'+(d.id===PROJ.active?' sel':'');
+    const tag=d.type==='seismic3d'?'3D':'2D';
+    r.innerHTML='<small style="min-width:22px;font-weight:700">'+tag+'</small>';
+    const nm=document.createElement('input');nm.type='text';nm.value=d.name;nm.title='Dataset name (editable)';nm.setAttribute('aria-label','Dataset name');nm.onchange=()=>{d.name=nm.value||d.name};r.append(nm);
+    const sh=document.createElement('button');sh.textContent=d.id===PROJ.active?'Active':'Show';sh.disabled=d.id===PROJ.active;sh.onclick=()=>projActivate(d.id);r.append(sh);
+    const rm=document.createElement('button');rm.textContent='✕';rm.title='Remove dataset from project';rm.setAttribute('aria-label','Remove '+d.name);rm.onclick=()=>projRemove(d.id);r.append(rm);
+    const sm=document.createElement('small');sm.textContent=d.dims+' · '+d.ns+' smp · '+d.dt+' ms';sm.style.flexBasis='100%';r.append(sm);
+    L.append(r)}
+  $('projName').value=PROJ.name;$('projCrs').value=PROJ.crs}
+async function projActivate(id){const d=PROJ.datasets.find(x=>x.id===id);if(!d)return;projStash();await loadFile(d.file)}
+async function projRemove(id){const i=PROJ.datasets.findIndex(x=>x.id===id);if(i<0)return;const was=PROJ.active===id;PROJ.datasets.splice(i,1);
+  if(was){PROJ.active=null;if(PROJ.datasets.length){await loadFile(PROJ.datasets[Math.min(i,PROJ.datasets.length-1)].file)}else{S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw()}}
+  projRender()}
+function projSafe(s){return String(s).replace(/[^A-Za-z0-9._-]+/g,'_').slice(0,60)||'x'}
+async function projBuild(){projStash();
+  const man={format:'seismic-viewer-project',version:1,created:new Date().toISOString(),name:PROJ.name,crs:PROJ.crs,active:PROJ.active,datasets:[]};
+  const ents=[];
+  for(const d of PROJ.datasets){const path='data/'+d.id+'_'+projSafe(d.file.name);
+    man.datasets.push({id:d.id,type:d.type,name:d.name,file:path,origName:d.file.name,size:d.file.size,dims:d.dims,ns:d.ns,dt:d.dt,state:d.state});
+    ents.push({name:path,blob:d.file})}
+  ents.unshift({name:'project.json',blob:new Blob([JSON.stringify(man,null,1)],{type:'application/json'})});
+  return {blob:await zipBuild(ents),man}}
+async function projLoadBlob(blob){
+  const z=await zipRead(blob);if(!z['project.json'])throw new Error('project.json missing: not a project file');
+  const man=JSON.parse(await z['project.json'].text());
+  if(man.format!=='seismic-viewer-project')throw new Error('Unknown project format');
+  if(man.version>1)throw new Error('Project was saved by a newer version');
+  PROJ.datasets=[];PROJ.active=null;PROJ.nid=1;PROJ.name=man.name||'Untitled project';PROJ.crs=man.crs||'';
+  for(const m of man.datasets){const b=z[m.file];if(!b)throw new Error('Missing data file: '+m.file);
+    PROJ.datasets.push({id:m.id,type:m.type,name:m.name,file:new File([b],m.origName||m.id+'.sgy'),state:m.state||null,dims:m.dims,ns:m.ns,dt:m.dt});
+    PROJ.nid=Math.max(PROJ.nid,+String(m.id).replace(/\D/g,'')+1)}
+  const a=PROJ.datasets.find(x=>x.id===man.active)||PROJ.datasets[0];
+  S.segy=null;S.items=[];S.sel=-1;
+  if(a)await loadFile(a.file);
+  projRender();return man}
+$('projName').onchange=e=>{PROJ.name=e.target.value||'Untitled project'};
+$('projCrs').onchange=e=>{PROJ.crs=e.target.value};
+$('projSave').onclick=async()=>{try{status('Building project file…');const {blob}=await projBuild();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=projSafe(PROJ.name)+'.seisproj';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);status('Project saved ('+PROJ.datasets.length+' datasets, '+(blob.size/1048576).toFixed(1)+' MB). Nothing was uploaded.')}catch(e){console.error(e);status('Project save failed: '+e.message)}};
+$('projOpen').onclick=()=>$('projFile').click();
+$('projFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{status('Opening project…');await projLoadBlob(f);status('Project opened: '+PROJ.name)}catch(er){console.error(er);status('Cannot open project: '+er.message)}};
+$('projNew').onclick=async()=>{PROJ.datasets=[];PROJ.active=null;PROJ.name='Untitled project';PROJ.crs='';S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw();projRender();status('New empty project')};
+projRender();
+
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
   window.addEventListener('unhandledrejection',e=>{document.title='ERR '+(e.reason&&e.reason.message||e.reason)});
   await loadFile(makeDemoSegy());
@@ -1480,7 +1572,19 @@ $('avoBtn').onclick=avoShow;
     q.font='13px sans-serif';q.fillText('Inline '+ilNum(S.k)+', demo synthetic cube. Fault near crossline index '+fx+'. Diff scale: blue negative, white 0, orange positive, full colour = +-clip of the section. Mean |diff|: fault columns '+(fs/fc).toFixed(1)+', elsewhere '+(os/oc).toFixed(1)+'. Samples outside input range: '+oor+'.',4,Hh+52);
     window.CMPSTAT={faultMean:fs/fc,otherMean:os/oc,oor,maxdiff:mx,clip};}
   await refreshView();
-  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'');
+  if(_tok.includes('projtest')){const chk={};const A=PROJ.datasets[0];const cnt=()=>S.items.reduce((a,i)=>a+i.points.length,0);chk.picksA=cnt();
+    const abuf=await A.file.arrayBuffer();const bf=new File([abuf],'lineB_copy.sgy');await loadFile(bf);
+    S.items=[];S.sel=-1;addItem('horizon');S.items[0].points.push({il:ilNum(3),xl:xlNum(4),t:100},{il:ilNum(5),xl:xlNum(6),t:120});chk.picksB=cnt();
+    PROJ.name='Test proj';PROJ.crs='EPSG:2039';const {blob}=await projBuild();chk.zip=blob.size;
+    try{await fetch('/upload',{method:'POST',body:blob})}catch(e){chk.upl='fail'}
+    const z=await zipRead(blob);chk.entries=Object.keys(z).length;
+    PROJ.datasets=[];PROJ.active=null;S.segy=null;S.items=[];await projLoadBlob(blob);
+    chk.n=PROJ.datasets.length;chk.names=PROJ.datasets.map(d=>d.name).join('|');chk.active=PROJ.active;chk.crs=PROJ.crs;chk.picksActive=cnt();
+    const hsh=async b=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].slice(0,6).join('');
+    const h0=await hsh(abuf);chk.bytesSame=(await Promise.all(PROJ.datasets.map(async d=>await hsh(await d.file.arrayBuffer())===h0))).join(',');
+    await projActivate('d1');chk.picksA2=cnt();await projActivate('d2');chk.picksB2=cnt();
+    window.PROJCHK=chk}
+  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'');
 })();
 </script>
 </body>
