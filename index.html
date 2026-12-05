@@ -68,6 +68,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="row"><label id="t_pal"></label><select id="pal"></select></div>
     <div class="row"><label>Attribute</label><select id="attr"><option value="amp">Amplitude</option><option value="env">Envelope</option><option value="rms">RMS amplitude</option><option value="sim">Similarity (trace to trace)</option></select></div>
     <div class="hint" id="attrInfo"></div>
+    <div class="row"><label><input type="checkbox" id="flat"> Flatten on selected horizon</label></div>
   </section>
   <section id="panelPos" hidden>
     <h2>Position</h2>
@@ -274,6 +275,7 @@ function makeDemoSegy(){
 const S={vmode:'sec',ilK:0,xlK:0,rev:0,slice:null,tex:{},bg:'hor',grid:true,tms:0,cam:{az:-0.65,el:0.5,zoom:1,vex:1},mv:{s:1,ox:0,oy:0},show:{il:true,xl:true,ts:true,sf:true},dragging:false,segy:null,type:'il',k:0,sec:null,clip:1,pal:'gray',mode:'pick',
   items:[],sel:-1,view:{sx:1,sy:1,ox:0,oy:0},img:null,fileKey:'',undo:[],mouse:null,idCtr:1};
 const cv=$('cv'),ctx=cv.getContext('2d');
+$('flat').onchange=e=>{S.flat=e.target.checked;if(S.sec){renderImage();draw()}};
 $('attr').onchange=e=>{S.attr=e.target.value;if(S.sec){renderImage()}if(S.vmode==='map'&&S.bg==='hslice')ensureHS().then(draw);else draw()};
 const ML=58,MT=40;
 
@@ -328,6 +330,13 @@ async function showSection(fit){
   if(fit)fitView();
   draw();updateControls();
 }
+
+function flatInfo(){if(!S.flat||!S.segy||!S.sec)return null;const it=mapHorizon();if(!it)return null;const sg=S.segy;const gr=gridHorizon(it,sg.nXL,sg.nIL);if(!gr)return null;
+  const nx=S.sec.nx;const th=new Float32Array(nx);let sm=0,c=0;
+  for(let x=0;x<nx;x++){const i=S.type==='il'?S.k:x,j=S.type==='il'?x:S.k;const t=gr.v[i*sg.nXL+j];th[x]=isNaN(t)?NaN:t/sg.dt;if(!isNaN(th[x])){sm+=th[x];c++}}
+  if(!c)return null;const T0=sm/c;for(let x=0;x<nx;x++)if(isNaN(th[x]))th[x]=T0;return {th,T0}}
+function dispData(){const f=flatInfo();if(!f)return S.sec.data;const {nx,data}=S.sec,ns=S.segy.ns;const out=new Float32Array(data.length);
+  for(let x=0;x<nx;x++){const sh=f.th[x]-f.T0;for(let t=0;t<ns;t++){const u=t+sh,u0=Math.floor(u),fr=u-u0;const a=u0>=0&&u0<ns?data[x*ns+u0]:0,b=u0+1>=0&&u0+1<ns?data[x*ns+u0+1]:0;out[x*ns+t]=a*(1-fr)+b*fr}}return out}
 function computeAttr(kind,data,nx,ns){
   const out=new Float32Array(nx*ns);
   if(kind==='env'){const H=[];const Lh=15;for(let k=-Lh;k<=Lh;k++)H.push(k&1?2/(Math.PI*k)*(0.54+0.46*Math.cos(Math.PI*k/(Lh+1))):0);
@@ -338,7 +347,7 @@ function computeAttr(kind,data,nx,ns){
     const den=aa+bb;acc+=den>0?Math.max(0,2*ab/den):0;n++}out[o+t]=n?acc/n:0}}}
   return out}
 function renderImage(){
-  if(S.attr&&S.attr!=='amp'&&S.sec){const {nx,data}=S.sec,ns=S.segy.ns;const A=computeAttr(S.attr,data,nx,ns);
+  if(S.attr&&S.attr!=='amp'&&S.sec){const nx=S.sec.nx,ns=S.segy.ns,data=dispData();const A=computeAttr(S.attr,data,nx,ns);
     let norm=1;if(S.attr!=='sim'){norm=clipOf(A)||1}
     const c=document.createElement('canvas');c.width=nx;c.height=ns;const g=c.getContext('2d');const im=g.createImageData(nx,ns);const L=PALS.civ;const gain=S.attr==='sim'?1:(+$('gain').value/norm)/1.6;
     for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){let v=A[x*ns+t]*gain;v=v<0?0:v>1?1:v;const q=Math.round(v*255);const o=(t*nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
@@ -347,7 +356,7 @@ function renderImage(){
   $('attrInfo').textContent='';
   return renderImageAmp()}
 function renderImageAmp(){
-  const {nx,data}=S.sec,ns=S.segy.ns;
+  const nx=S.sec.nx,ns=S.segy.ns,data=dispData();
   const c=document.createElement('canvas');c.width=nx;c.height=ns;
   const g=c.getContext('2d');const im=g.createImageData(nx,ns);
   const L=PALS[S.pal];const gain=+$('gain').value/S.clip;
@@ -379,12 +388,13 @@ function marker(g,kind,x,y,r,color,fault){
   if(kind!=='cross'){g.fillStyle=color;g.fill();g.lineWidth=2;g.strokeStyle='#000';g.stroke();g.lineWidth=1;g.strokeStyle='#fff';g.stroke()}
   else{g.lineWidth=5;g.strokeStyle='#000';g.stroke();g.lineWidth=2.5;g.strokeStyle=color;g.stroke()}
 }
+function fsh(x){const f=S.flat?flatInfo():null;return f?(f.th[x]-f.T0)*S.segy.dt:0}
 function ptsHere(item){
   const s=S.segy;const out=[];
   const ln=lineNumber();
   for(const p of item.points){
-    if(S.type==='il'&&p.il===ln)out.push({x:(p.xl-s.xl0)/s.xlStep,t:p.t,p});
-    if(S.type==='xl'&&p.xl===ln)out.push({x:(p.il-s.il0)/s.ilStep,t:p.t,p});
+    if(S.type==='il'&&p.il===ln){const x=(p.xl-s.xl0)/s.xlStep;out.push({x,t:p.t-fsh(x),p})}
+    if(S.type==='xl'&&p.xl===ln){const x=(p.il-s.il0)/s.ilStep;out.push({x,t:p.t-fsh(x),p})}
   }
   return out}
 function tToY(tms){return py(tms/S.segy.dt)}
@@ -958,6 +968,7 @@ setLang('en');setMode('pick');
   await loadFile(makeDemoSegy());
   const s=S.segy;
   for(const a of ['env','rms','sim'])if(h.includes(a)){S.attr=a;$('attr').value=a}
+  if(h.includes('flat')){S.flat=true;$('flat').checked=true}
   if(h.includes('xl')){S.type='xl';S.k=S.xlK=50;await showSection(true)}
   if(h.includes('picks')){
     S.items=[];S.sel=-1;addItem('horizon');addItem('horizon');addItem('fault');
