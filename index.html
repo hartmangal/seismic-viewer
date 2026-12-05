@@ -355,7 +355,7 @@ function dispData(){const f=flatInfo();if(!f)return S.sec.data;const {nx,data}=S
 const FIXED={sim:1,phs:1,cph:1,ifr:1,dom:1};
 /* PROC: signed, amplitude-like processed outputs. They display with the main palette and a bipolar -1..1 mapping, like amplitude. */
 const PROC={agc:1,bp:1,ssm:1,med:1};
-const PROCINFO={agc:'AGC: automatic gain control. Each sample is divided by the RMS amplitude in a window around it, so weak and strong zones show alike. Not for amplitude interpretation (AVO). Signed output, main palette.',bp:'Bandpass filter: keeps f1 to f3 Hz (set in Freq Hz), zero-phase FIR (Hamming window). Signed output, main palette.',ssm:'Structure-oriented smoothing: dip-steered median filter. It estimates local dip between neighbouring traces, smooths along the reflector, and skips neighbours whose local correlation is poor, so faults are preserved or enhanced. Signed output, main palette.',med:'Median filter 3 by 3 samples: removes isolated noise spikes, keeps steps. Signed output, main palette.'};
+const PROCINFO={agc:'AGC: automatic gain control. Each sample is divided by the RMS amplitude in a window around it, so weak and strong zones show alike. Not for amplitude interpretation (AVO). Signed output, main palette.',bp:'Bandpass filter: keeps f1 to f3 Hz (set in Freq Hz), zero-phase FIR (Hamming window). Signed output, main palette.',ssm:'Structure-oriented smoothing: dip-steered median filter. It estimates local dip between neighbouring traces, smooths along the reflector, and skips neighbours whose local correlation is poor, and uses a neighbour only if its waveform matches the centre waveform (correlation >= 0.6 over a 13-sample window), so no value is taken across a fault, and the result is kept inside the input amplitude range. Signed output, main palette.',med:'Median filter 3 by 3 samples: removes isolated noise spikes, keeps steps. Signed output, main palette.'};
 function fval(id){return Math.max(2,Math.min(0.9/(2*S.segy.dt/1000),+$(id).value||30))}
 function morletMag(data,nx,ns,f){const dt=S.segy.dt/1000,sg=5/(2*Math.PI*f)/dt;const hw=Math.min(60,Math.ceil(3*sg));const kc=[],ks=[];for(let k=-hw;k<=hw;k++){const w=Math.exp(-k*k/(2*sg*sg)),ph=2*Math.PI*f*k*dt;kc.push(w*Math.cos(ph));ks.push(w*Math.sin(ph))}
   const out=new Float32Array(nx*ns);for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let re=0,im=0;for(let k=-hw;k<=hw;k++){const u=t+k;if(u<0||u>=ns)continue;const d=data[o+u];re+=d*kc[k+hw];im+=d*ks[k+hw]}out[o+t]=Math.hypot(re,im)/(hw+1)}}return out}
@@ -393,16 +393,23 @@ function computeAttr(kind,data,nx,ns){
       h[k+M]=win*(lp(fh)-lp(fl))}
     for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let s=0;for(let k=-M;k<=M;k++){const u=t+k;if(u>=0&&u<ns)s+=h[k+M]*data[o+u]}out[o+t]=s}}
     return out}
-  if(kind==='ssm'){const F=dipField(data,nx,ns),dip=F.dip,cf=F.cf;const R=3;const buf=[];
+  if(kind==='ssm'){const F=dipField(data,nx,ns),dip=F.dip;const R=3,WW=6,CT=0.6;const buf=[];
+    let lo=Infinity,hi=-Infinity;for(let i=0;i<data.length;i++){const v=data[i];if(v<lo)lo=v;if(v>hi)hi=v}
+    /* normalized correlation of the +-WW window around (x,t) with the window around (x2,u) */
+    const wc=(x,t,x2,u)=>{let ab=0,aa=0,bb=0;for(let k=-WW;k<=WW;k++){const p=t+k,q=u+k;if(p<0||p>=ns||q<0||q>=ns)continue;const a=data[x*ns+p],b=data[x2*ns+q];ab+=a*b;aa+=a*a;bb+=b*b}const den=Math.sqrt(aa*bb);return den>0?ab/den:0};
     for(let x=0;x<nx;x++){const o=x*ns;
       for(let t=0;t<ns;t++){
-        buf.length=0;
-        for(let dx=-R;dx<=R;dx++){const x2=x+dx;if(x2<0||x2>=nx)continue;
-          if(dx!==0){const xa=Math.min(x,x2);const ci=xa*ns+Math.max(0,Math.min(ns-1,t));if(cf[ci]<0.45)continue}
-          const u=Math.round(t+dip[o+t]*dx);if(u<0||u>=ns)continue;
-          buf.push(data[x2*ns+u])}
-        if(!buf.length){out[o+t]=data[o+t];continue}
-        buf.sort((a,b)=>a-b);out[o+t]=buf[buf.length>>1]}}
+        buf.length=0;buf.push(data[o+t]);
+        for(let dx=-R;dx<=R;dx++){if(dx===0)continue;const x2=x+dx;if(x2<0||x2>=nx)continue;
+          const u0=Math.round(t+dip[o+t]*dx);let bu=-1,bc=-1;
+          for(let e=-1;e<=1;e++){const u=u0+e;if(u<0||u>=ns)continue;const c=wc(x,t,x2,u);if(c>bc){bc=c;bu=u}}
+          /* fault-aware: neighbour is used only if its own waveform matches the centre waveform; across a fault it does not */
+          if(bu<0||bc<CT)continue;
+          buf.push(data[x2*ns+bu])}
+        if(buf.length<3){out[o+t]=data[o+t];continue}
+        buf.sort((a,b)=>a-b);const n2=buf.length;let v=(n2&1)?buf[n2>>1]:0.5*(buf[n2/2-1]+buf[n2/2]);
+        if(!(v>=lo&&v<=hi))v=data[o+t];
+        out[o+t]=v}}
     return out}
   if(kind==='med'){const buf=[];for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){buf.length=0;
     for(let dx=-1;dx<=1;dx++){const x2=x+dx;if(x2<0||x2>=nx)continue;const o2=x2*ns;
@@ -1135,8 +1142,23 @@ setLang('en');setMode('pick');
   if(h.includes('srgb')){S.bg='srgb';$('mapBg').value='srgb'}
   if(h.includes('map'))setView('map');
   if(h.includes('3d')){S.cam.az=-0.7;S.cam.el=0.55;setView('3d')}
+  if(h.includes('cmp3')){await showSection(true);const nx=S.sec.nx,ns=s.ns,raw=S.sec.data,sm=computeAttr('ssm',raw,nx,ns);
+    const df=new Float32Array(raw.length);let lo=Infinity,hi=-Infinity,oor=0,mx=0;for(let i=0;i<raw.length;i++){if(raw[i]<lo)lo=raw[i];if(raw[i]>hi)hi=raw[i]}
+    for(let i=0;i<raw.length;i++){df[i]=sm[i]-raw[i];if(sm[i]<lo||sm[i]>hi)oor++;mx=Math.max(mx,Math.abs(df[i]))}
+    const clip=clipOf(raw);const A=imgFromData(nx,ns,(x,t)=>raw[x*ns+t],clip),B=imgFromData(nx,ns,(x,t)=>sm[x*ns+t],clip);
+    const C=document.createElement('canvas');C.width=nx;C.height=ns;const g=C.getContext('2d'),im=g.createImageData(nx,ns);const dc=clipOf(df.map(Math.abs))||1;
+    /* difference: sm - raw from amplitudes, diverging scale (blue negative, white zero, orange positive) at the same clip as the panels */
+    for(let y=0;y<ns;y++)for(let x=0;x<nx;x++){const v=Math.max(-1,Math.min(1,df[x*ns+y]/clip)),o=(y*nx+x)*4;const m=Math.abs(v);
+      if(v>=0){im.data[o]=255;im.data[o+1]=255-Math.round(110*m);im.data[o+2]=255-Math.round(255*m)}else{im.data[o]=255-Math.round(255*m);im.data[o+1]=255-Math.round(140*m);im.data[o+2]=255}im.data[o+3]=255}
+    g.putImageData(im,0,0);
+    /* fault columns vs rest */
+    let fs=0,fc=0,os=0,oc=0;const fx=Math.round((38-0.35*S.k)/0.55);for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){const a=Math.abs(df[x*ns+t]);if(Math.abs(x-fx)<=2){fs+=a;fc++}else{os+=a;oc++}}
+    const W=420,Hh=520,cv=document.createElement('canvas');cv.width=W*3+40;cv.height=Hh+60;cv.style.cssText='position:fixed;left:0;top:0;z-index:99;background:#14181e';document.body.appendChild(cv);const q=cv.getContext('2d');
+    q.fillStyle='#fff';q.font='bold 16px sans-serif';[['1  BEFORE: raw amplitude',A],['2  AFTER: structure-oriented smoothing',B],['3  DIFFERENCE (2 minus 1), from amplitudes',C]].forEach(([t,c],i)=>{q.fillStyle='#fff';q.fillText(t,i*(W+20)+4,22);q.imageSmoothingEnabled=false;q.drawImage(c,i*(W+20),32,W,Hh)});
+    q.font='13px sans-serif';q.fillText('Inline '+ilNum(S.k)+', demo synthetic cube. Fault near crossline index '+fx+'. Diff scale: blue negative, white 0, orange positive, full colour = +-clip of the section. Mean |diff|: fault columns '+(fs/fc).toFixed(1)+', elsewhere '+(os/oc).toFixed(1)+'. Samples outside input range: '+oor+'.',4,Hh+52);
+    window.CMPSTAT={faultMean:fs/fc,otherMean:os/oc,oor,maxdiff:mx,clip};}
   await refreshView();
-  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular;
+  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'');
 })();
 </script>
 </body>
