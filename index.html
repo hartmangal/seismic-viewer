@@ -84,7 +84,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   </section>
   <section id="panelMap" hidden>
     <h2>Map</h2>
-    <div class="row"><label>Background</label><select id="mapBg"><option value="hor">Selected horizon (time)</option><option value="slice">Time slice (amplitude)</option><option value="hslice">Horizon slice (uses Attribute)</option><option value="none">None</option></select></div>
+    <div class="row"><label>Background</label><select id="mapBg"><option value="hor">Selected horizon (time)</option><option value="slice">Time slice (amplitude)</option><option value="srgb">Time slice RGB blend (f1/f2/f3)</option><option value="hslice">Horizon slice (uses Attribute)</option><option value="none">None</option></select></div>
     <div class="row"><label><input type="checkbox" id="mapGrid" checked> Inline / crossline grid</label></div>
     <div class="hint">Click the map to move the inline and crossline. Drag to pan, wheel to zoom. Horizon time map needs at least 3 picks on the selected horizon.</div>
   </section>
@@ -466,6 +466,7 @@ function fitView(){
 /* ---------- drawing ---------- */
 function resize(){const r=window.devicePixelRatio||1;cv.width=cv.clientWidth*r;cv.height=cv.clientHeight*r;ctx.setTransform(r,0,0,r,0,0);fitView();if(S.segy&&S.vmode==='map')mapFit();draw()}
 function niceStep(range,target){const raw=range/target;const p=Math.pow(10,Math.floor(Math.log10(raw)));const f=raw/p;return (f<1.5?1:f<3.5?2:f<7.5?5:10)*p}
+function fmtN(x){const a=Math.abs(x);if(a>=100)return Math.round(x);if(a>=10)return x.toFixed(1);if(a>=1)return x.toFixed(2);return x.toPrecision(2)}
 function px(x){return S.view.ox+(x+0.5)*S.view.sx}
 function py(t){return S.view.oy+t*S.view.sy}
 function marker(g,kind,x,y,r,color,fault){
@@ -579,12 +580,12 @@ async function ensureHS(){
   for(let i=0;i<vals.length;i++){const o=i*4;if(isNaN(vals[i])){im.data[o+3]=0;continue}
     let v=vals[i]*(amp?+$('gain').value/mx:(FIXED[S.attr]?1:gain));v=amp?(v<-1?-1:v>1?1:v):(v<0?0:v>1?1:v);const q=Math.round(amp?(v+1)*127.5:v*255);
     im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
-  g.putImageData(im,0,0);S.hs={key,img:c,name:it.name};status('Horizon slice ready for '+it.name+' ('+(S.attr||'amp')+').')}
+  g.putImageData(im,0,0);S.hs={key,img:c,name:it.name,amp,mx};status('Horizon slice ready for '+it.name+' ('+(S.attr||'amp')+').')}
 async function refreshView(){
   if(!S.segy)return;
   if(S.vmode!=='sec'){
     syncPos();
-    if(S.vmode==='3d'||S.bg==='slice'){if(!S.slice&&S.segy.file.size<=1.2e9)await loadSlice(S.tms)}
+    if(S.vmode==='3d'||S.bg==='slice'||S.bg==='srgb'){if((!S.slice||S.bg==='srgb'&&!S.slice.rgb||S.bg==='slice'&&S.slice.rgb)&&S.segy.file.size<=1.2e9)await loadSlice(S.tms)}
     if(S.vmode==='3d')await ensure3D();
     if(S.vmode==='map')mapFit();
     if(S.vmode==='map'&&S.bg==='hslice')await ensureHS();
@@ -604,27 +605,50 @@ function decodeOne(sg,dv,o){const le=sg.le;switch(sg.fmt){case 5:return dv.getFl
 async function loadSlice(tms){
   const s=S.segy;if(!s||!s.is3d)return;
   const si=Math.max(0,Math.min(s.ns-1,Math.round(tms/s.dt)));
-  if(S.slice&&S.slice.si===si)return;
-  const job=++sliceJob;const total=s.nIL*s.nXL;const data=new Float32Array(total);
+  const rgb=S.bg==='srgb';
+  const fk=rgb?['f1','f2','f3'].map(fval).join(','):'';
+  if(S.slice&&S.slice.si===si&&!!S.slice.rgb===rgb&&(!rgb||S.slice.fk===fk))return;
+  const job=++sliceJob;const total=s.nIL*s.nXL;
+  const dt=s.dt/1000;let hw=0,kern=null;
+  if(rgb){kern=['f1','f2','f3'].map(id=>{const f=fval(id),sg=5/(2*Math.PI*f)/dt;const w=Math.min(60,Math.ceil(3*sg));const kc=[],ks=[];
+    for(let k=-w;k<=w;k++){const g=Math.exp(-k*k/(2*sg*sg)),ph=2*Math.PI*f*k*dt;kc.push(g*Math.cos(ph));ks.push(g*Math.sin(ph))}
+    hw=Math.max(hw,w);return {kc,ks,w,norm:w+1}})}
+  const data=rgb?null:new Float32Array(total);
+  const ch=rgb?[0,1,2].map(()=>({re:new Float32Array(total),im:new Float32Array(total)})):null;
   const per=Math.max(1,Math.floor(48e6/s.tsize));
+  const k0=rgb?Math.max(0,si-hw):si,k1=rgb?Math.min(s.ns-1,si+hw):si;
   for(let n=0;n<total;n+=per){
     if(job!==sliceJob)return;
     const cnt=Math.min(per,total-n);
     const buf=await s.file.slice(3600+n*s.tsize,3600+(n+cnt)*s.tsize).arrayBuffer();
     const dv=new DataView(buf);
-    for(let k=0;k<cnt;k++)data[n+k]=decodeOne(s,dv,k*s.tsize+240+si*s.bps);
+    if(!rgb){for(let k=0;k<cnt;k++)data[n+k]=decodeOne(s,dv,k*s.tsize+240+si*s.bps)}
+    else for(let k=0;k<cnt;k++){const o=k*s.tsize+240;
+      for(let t=k0;t<=k1;t++){const v=decodeOne(s,dv,o+t*s.bps),kk=t-si;
+        for(let c=0;c<3;c++){const kn=kern[c];if(kk<-kn.w||kk>kn.w)continue;
+          ch[c].re[n+k]+=v*kn.kc[kk+kn.w];ch[c].im[n+k]+=v*kn.ks[kk+kn.w]}}}
     $('sliceInfo').textContent='Reading time slice: '+Math.round((n+cnt)/total*100)+'%';
   }
   if(job!==sliceJob)return;
-  S.slice={si,tms:si*s.dt,data,clip:clipOf(data)};S.tex.ts=null;
-  $('sliceInfo').textContent='Time slice at '+S.slice.tms+' ms loaded.';
+  if(rgb){const R=new Float32Array(total),G=new Float32Array(total),B=new Float32Array(total);
+    for(let i=0;i<total;i++){R[i]=Math.hypot(ch[0].re[i],ch[0].im[i])/kern[0].norm;G[i]=Math.hypot(ch[1].re[i],ch[1].im[i])/kern[1].norm;B[i]=Math.hypot(ch[2].re[i],ch[2].im[i])/kern[2].norm}
+    S.slice={si,tms:si*s.dt,rgb:true,fk,chans:[R,G,B],clips:[clipOf(R)||1,clipOf(G)||1,clipOf(B)||1]};S.tex.ts=null;
+    $('sliceInfo').textContent='RGB time slice at '+S.slice.tms+' ms loaded.'}
+  else{S.slice={si,tms:si*s.dt,rgb:false,data,clip:clipOf(data)};S.tex.ts=null;$('sliceInfo').textContent='Time slice at '+S.slice.tms+' ms loaded.'}
   syncPos();
 }
 function sliceImg(){
   if(!S.slice)return null;const t=S.tex.ts,g=+$('gain').value;
   if(t&&t.src===S.slice&&t.pal===S.pal&&t.gain===g)return t.img;
-  const s=S.segy,d=S.slice.data;
-  const img=imgFromData(s.nXL,s.nIL,(x,y)=>d[y*s.nXL+x],S.slice.clip);
+  const s=S.segy;
+  let img;
+  if(S.slice.rgb){const gk=g/1.6,C=S.slice.chans,CL=S.slice.clips;
+    const c=document.createElement('canvas');c.width=s.nXL;c.height=s.nIL;const gg=c.getContext('2d');const im=gg.createImageData(s.nXL,s.nIL);
+    for(let i=0;i<s.nXL*s.nIL;i++){const o=i*4;
+      for(let k=0;k<3;k++){let v=C[k][i]/CL[k]*gk;v=v<0?0:v>1?1:v;im.data[o+k]=Math.round(v*255)}
+      im.data[o+3]=255}
+    gg.putImageData(im,0,0);img=c}
+  else img=imgFromData(s.nXL,s.nIL,(x,y)=>S.slice.data[y*s.nXL+x],S.slice.clip);
   S.tex.ts={src:S.slice,pal:S.pal,gain:g,img};return img}
 async function ensure3D(){
   const s=S.segy,g=+$('gain').value;
@@ -692,10 +716,10 @@ function drawMap(){
   ctx.save();ctx.beginPath();ctx.rect(ML,MT,W-ML-MR+40,H-MT);ctx.clip();
   ctx.fillStyle='#20262d';ctx.fillRect(v.ox,v.oy,w,h);
   let cbar=null;
-  if(S.bg==='slice'&&S.slice){const im=sliceImg();ctx.imageSmoothingEnabled=false;ctx.drawImage(im,v.ox,v.oy,w,h);ctx.imageSmoothingEnabled=true}
+  if((S.bg==='slice'||S.bg==='srgb')&&S.slice){const im=sliceImg();ctx.imageSmoothingEnabled=false;ctx.drawImage(im,v.ox,v.oy,w,h);ctx.imageSmoothingEnabled=true}
   else if(S.bg==='hslice'){if(S.hs){ctx.imageSmoothingEnabled=true;ctx.drawImage(S.hs.img,mX(-0.5),mY(-0.5),s.nXL*v.s,s.nIL*v.s)}else{ctx.fillStyle='#9aa7b4';ctx.font='13px system-ui';ctx.textAlign='center';ctx.fillText('Pick at least 3 points on a horizon, then wait for the horizon slice',v.ox+w/2,v.oy+h/2)}}
   else if(S.bg==='hor'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));
-    if(gr){ctx.imageSmoothingEnabled=true;ctx.globalAlpha=0.95;ctx.drawImage(gridImg(gr),mX(0),mY(0),(s.nXL-1)*v.s,(s.nIL-1)*v.s);ctx.globalAlpha=1;cbar={gr,it}}
+    if(gr){ctx.imageSmoothingEnabled=true;ctx.globalAlpha=0.95;ctx.drawImage(gridImg(gr),mX(0),mY(0),(s.nXL-1)*v.s,(s.nIL-1)*v.s);ctx.globalAlpha=1}
     else{ctx.fillStyle='#9aa7b4';ctx.font='13px system-ui';ctx.textAlign='center';ctx.fillText('Pick at least 3 points on a horizon to see its time map',v.ox+w/2,v.oy+h/2)}}
   // grid
   if(S.grid){
@@ -726,16 +750,17 @@ function drawMap(){
   if(S._gs){ctx.textAlign='right';for(let i=0;i<s.nIL;i+=S._gs.si){const y=mY(i);if(y<MT||y>H)continue;ctx.fillText(ilNum(i),ML-6,y+4)}
     ctx.textAlign='center';for(let j=0;j<s.nXL;j+=S._gs.sx){const x=mX(j);if(x<ML||x>W-MR)continue;ctx.fillText(xlNum(j),x,MT-9)}}
   ctx.textAlign='left';ctx.fillStyle='#e8edf2';
-  const bgName=S.bg==='hslice'?'horizon slice '+(S.hs?S.hs.name+', '+(S.attr&&S.attr!=='amp'?S.attr:'amplitude'):'(not ready)'):S.bg==='slice'?'time slice '+(S.slice?S.slice.tms+' ms':'(not loaded)'):S.bg==='hor'&&mapHorizon()?'horizon time: '+mapHorizon().name:'no background';
+  const bgName=S.bg==='hslice'?'horizon slice '+(S.hs?S.hs.name+', '+(S.attr&&S.attr!=='amp'?S.attr:'amplitude'):'(not ready)'):S.bg==='slice'?'time slice '+(S.slice?S.slice.tms+' ms':'(not loaded)'):S.bg==='srgb'?'time slice RGB blend: red '+fval('f1')+' Hz, green '+fval('f2')+' Hz, blue '+fval('f3')+' Hz'+(S.slice?' at '+S.slice.tms+' ms':' (not loaded)')+' - colour-only view, use single frequency for a colorblind-safe check':S.bg==='hor'&&mapHorizon()?'horizon time: '+mapHorizon().name:'no background';
   ctx.fillText('Map view. Rows: inline, columns: crossline. Background: '+bgName,ML+6,14);
   ctx.save();ctx.translate(12,H/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillStyle='#9aa7b4';ctx.fillText('Inline',0,0);ctx.restore();
   ctx.textAlign='center';ctx.fillText('Crossline',ML+(W-ML-MR)/2,MT-24<12?12:28);
   // colorbar
-  if(cbar){const bx=W-MR+22,by=MT+10,bh=Math.min(220,H-MT-60),bw=14;const L=PALS.civ;
-    for(let i=0;i<bh;i++){const q=Math.round((i/(bh-1))*255);ctx.fillStyle='rgb('+L[q*3]+','+L[q*3+1]+','+L[q*3+2]+')';ctx.fillRect(bx,by+i,bw,1)}
+  const cb=cbarInfo();
+  if(cb){const bx=W-MR+22,by=MT+10,bh=Math.min(220,H-MT-60),bw=14;const L=cb.L;
+    for(let i=0;i<bh;i++){const q=Math.round((1-i/(bh-1))*255);ctx.fillStyle='rgb('+L[q*3]+','+L[q*3+1]+','+L[q*3+2]+')';ctx.fillRect(bx,by+i,bw,1)}
     ctx.strokeStyle='#9aa7b4';ctx.strokeRect(bx,by,bw,bh);ctx.fillStyle='#e8edf2';ctx.textAlign='left';
-    ctx.fillText(Math.round(cbar.gr.mn)+' ms',bx+bw+4,by+9);ctx.fillText(Math.round((cbar.gr.mn+cbar.gr.mx)/2),bx+bw+4,by+bh/2+4);ctx.fillText(Math.round(cbar.gr.mx)+' ms',bx+bw+4,by+bh);
-    ctx.fillStyle='#9aa7b4';ctx.fillText('shallow',bx-2,by-3)}
+    ctx.fillText(cb.top,bx+bw+4,by+9);if(cb.mid!=='')ctx.fillText(cb.mid,bx+bw+4,by+bh/2+4);ctx.fillText(cb.bot,bx+bw+4,by+bh);
+    ctx.fillStyle='#9aa7b4';ctx.fillText(cb.note,bx-2,by-3)}
   // legend of items
   let ly=H-12-S.items.length*16;ctx.textAlign='left';ctx.font='11px system-ui';
   for(const it of S.items){if(it.visible===false)continue;marker(ctx,it.marker,ML+14,ly,4,it.color,false);ctx.fillStyle='#e8edf2';ctx.fillText((it.kind==='fault'?'fault (dashed) ':'horizon ')+it.name,ML+26,ly+4);ly+=16}
@@ -746,8 +771,24 @@ function mapHover(){
   const j=Math.round((m.x-S.mv.ox)/S.mv.s-0.5),i=Math.round((m.y-S.mv.oy)/S.mv.s-0.5);
   if(i<0||j<0||i>=s.nIL||j>=s.nXL)return null;
   let txt='Inline '+ilNum(i)+'   Crossline '+xlNum(j);
-  if(S.bg==='slice'&&S.slice)txt+='   amp '+S.slice.data[i*s.nXL+j].toFixed(1)+' at '+S.slice.tms+' ms';
+  if(S.bg==='slice'&&S.slice&&!S.slice.rgb)txt+='   amp '+S.slice.data[i*s.nXL+j].toFixed(1)+' at '+S.slice.tms+' ms';
+  if(S.bg==='srgb'&&S.slice&&S.slice.rgb){const C=S.slice.chans;txt+='   R '+C[0][i*s.nXL+j].toFixed(1)+' G '+C[1][i*s.nXL+j].toFixed(1)+' B '+C[2][i*s.nXL+j].toFixed(1)+' at '+S.slice.tms+' ms'}
   return txt}
+/* colorbar descriptor for the current map background */
+function cbarInfo(){
+  const s=S.segy;if(!s)return null;
+  const g=+$('gain').value;
+  if(S.bg==='hor'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));if(!gr)return null;
+    return {L:PALS.civ,top:Math.round(gr.mn)+' ms',mid:String(Math.round((gr.mn+gr.mx)/2)),bot:Math.round(gr.mx)+' ms',note:'shallow'}}
+  if(S.bg==='slice'&&S.slice&&!S.slice.rgb){const c=S.slice.clip/g;
+    return {L:PALS[S.pal],top:'+'+fmtN(c),mid:'0',bot:'-'+fmtN(c),note:'amp'}}
+  if(S.bg==='hslice'&&S.hs){const h=S.hs;
+    if(h.amp){const c=h.mx/g;return {L:PALS[S.pal],top:'+'+fmtN(c),mid:'0',bot:'-'+fmtN(c),note:'amp'}}
+    if(FIXED[S.attr]){const nyq=Math.round(1/(2*s.dt/1000));
+      const m={sim:['1','0.5','0','similarity'],phs:['+180 deg','0','-180 deg','phase'],cph:['+1','0','-1','cos phase'],ifr:[nyq+' Hz',Math.round(nyq/2)+' Hz','0','inst freq'],dom:['80 Hz','45 Hz','10 Hz','dom freq']}[S.attr];
+      return {L:PALS[S.apal||'civ'],top:m[0],mid:m[1],bot:m[2],note:m[3]}}
+    const c=h.mx*1.6/g;return {L:PALS[S.apal||'civ'],top:fmtN(c),mid:fmtN(c/2),bot:'0',note:S.attr}}
+  return null}
 /* ---- 3D ---- */
 function drawTexTri(img,s0,s1,s2,d0,d1,d2){
   const det=(s1[0]-s0[0])*(s2[1]-s0[1])-(s2[0]-s0[0])*(s1[1]-s0[1]);if(!det)return;
@@ -1091,6 +1132,7 @@ setLang('en');setMode('pick');
     if(h.includes('track3')){await track3D(30,20,tOf(1,30,20));S.cam.az=-0.7;S.cam.el=0.55}
     else{trackSection(20,tOf(1,30,20));}
   }
+  if(h.includes('srgb')){S.bg='srgb';$('mapBg').value='srgb'}
   if(h.includes('map'))setView('map');
   if(h.includes('3d')){S.cam.az=-0.7;S.cam.el=0.55;setView('3d')}
   await refreshView();
