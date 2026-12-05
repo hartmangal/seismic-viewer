@@ -84,7 +84,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   </section>
   <section id="panelMap" hidden>
     <h2>Map</h2>
-    <div class="row"><label>Background</label><select id="mapBg"><option value="hor">Selected horizon (time)</option><option value="slice">Time slice (amplitude)</option><option value="srgb">Time slice RGB blend (f1/f2/f3)</option><option value="hslice">Horizon slice (uses Attribute)</option><option value="hdip">Selected horizon: dip (ms per trace)</option><option value="haz">Selected horizon: dip direction (degrees)</option><option value="hcurv">Selected horizon: mean curvature</option><option value="none">None</option></select></div>
+    <div class="row"><label>Background</label><select id="mapBg"><option value="hor">Selected horizon (time)</option><option value="slice">Time slice (amplitude)</option><option value="srgb">Time slice RGB blend (f1/f2/f3)</option><option value="hslice">Horizon slice (uses Attribute)</option><option value="hdip">Selected horizon: dip (ms per trace)</option><option value="haz">Selected horizon: dip direction (degrees)</option><option value="hcurv">Selected horizon: mean curvature</option><option value="hdepth">Selected horizon: depth (needs velocity cube)</option><option value="hdipdeg">Selected horizon: dip in degrees (needs velocity and bin sizes)</option><option value="none">None</option></select></div>
     <div class="row"><label><input type="checkbox" id="mapGrid" checked> Inline / crossline grid</label></div>
     <div class="hint">Click the map to move the inline and crossline. Drag to pan, wheel to zoom. Horizon time map needs at least 3 picks on the selected horizon.</div>
   </section>
@@ -115,6 +115,15 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <h2 id="t_interp"></h2>
     <div class="row"><button id="addH"></button><button id="addF"></button></div>
     <div id="items" style="margin-top:6px"></div>
+  </section>
+  <section id="panelVel">
+    <h2>Velocity and depth</h2>
+    <div class="row"><button id="velLoad">Load velocity cube</button><input type="file" id="velFile" hidden accept=".sgy,.segy,.SGY,.SEGY,*/*"><button id="velClear">Clear</button></div>
+    <div class="row"><label>Velocity type</label><select id="velType"><option value="int">Interval velocity</option><option value="rms">RMS velocity</option><option value="avg">Average velocity</option></select></div>
+    <div class="row"><label>Units</label><select id="velUnit"><option value="m">m/s (depth in m)</option><option value="ft">ft/s (depth in ft)</option></select></div>
+    <div class="row"><label>Section axis</label><select id="velAxis"><option value="time">Time (TWT ms)</option><option value="depth">Depth</option></select></div>
+    <div class="row"><label>Bin size</label>IL<input type="number" id="binIL" min="0" step="any" style="width:56px" placeholder="0">XL<input type="number" id="binXL" min="0" step="any" style="width:56px" placeholder="0"></div>
+    <div class="hint" id="velInfo">No velocity cube loaded. Load one with the same geometry as the seismic cube. Bin sizes (in m, or ft with ft/s) are needed only for dip in degrees.</div>
   </section>
 </aside>
 <div id="stage"><canvas id="cv"></canvas><div id="banner" hidden></div></div>
@@ -337,6 +346,7 @@ function updateControls(){
 async function showSection(fit){
   const s=S.segy;if(!s)return;
   S.sec=await s.section(S.type,S.k);
+  await velPrep();
   // clip at 98th percentile of |amp| (sampled)
   const d=S.sec.data,n=d.length,step=Math.max(1,Math.floor(n/20000));const a=[];
   for(let i=0;i<n;i+=step)a.push(Math.abs(d[i]));a.sort((x,y)=>x-y);
@@ -519,15 +529,15 @@ function drawSec(){
     else{groups=[here.slice().sort((a,b)=>a.x-b.x)]}
     for(const gp of groups){
       if(gp.length>1){
-        ctx.beginPath();gp.forEach((h,i)=>ctx[i?'lineTo':'moveTo'](px(h.x),py(h.t/s.dt)));
+        ctx.beginPath();gp.forEach((h,i)=>ctx[i?'lineTo':'moveTo'](px(h.x),py(rowOf(h.x,h.t))));
         ctx.setLineDash(fault?[9,6]:[]);ctx.lineWidth=5;ctx.strokeStyle='#000';ctx.stroke();
         ctx.lineWidth=2.5;ctx.strokeStyle=it.color;ctx.stroke();ctx.setLineDash([]);
       }
-      for(const h of gp)marker(ctx,it.marker,px(h.x),py(h.t/s.dt),n===S.sel?6:5,it.color,fault);
+      for(const h of gp)marker(ctx,it.marker,px(h.x),py(rowOf(h.x,h.t)),n===S.sel?6:5,it.color,fault);
     }
     // label at first point
     const f=here[0];ctx.font='bold 12px system-ui';ctx.textAlign='left';
-    const label=(fault?'F: ':'H: ')+it.name;const tw=ctx.measureText(label).width;let lx=px(f.x)+9;if(lx+tw>W-6){lx=px(f.x)-9-tw}const ly=py(f.t/s.dt)-9;
+    const label=(fault?'F: ':'H: ')+it.name;const tw=ctx.measureText(label).width;let lx=px(f.x)+9;if(lx+tw>W-6){lx=px(f.x)-9-tw}const ly=py(rowOf(f.x,f.t))-9;
     ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(label,lx,ly);ctx.fillStyle='#fff';ctx.fillText(label,lx,ly);
   }
   ctx.restore();
@@ -535,10 +545,10 @@ function drawSec(){
   ctx.fillStyle='#161a1f';ctx.fillRect(0,0,W,MT);ctx.fillRect(0,0,ML,H);
   ctx.fillStyle='#9aa7b4';ctx.strokeStyle='#46525f';ctx.font='11px system-ui';
   // time axis
-  const tmax=s.ns*s.dt;const ts=niceStep((H-MT)/v.sy*s.dt,8);
+  const dep=depthOn();const unitS=dep?VEL.dz:s.dt;const tmax=s.ns*unitS;const ts=niceStep((H-MT)/v.sy*unitS,8);
   ctx.textAlign='right';
-  for(let t=0;t<=tmax;t+=ts){const y=py(t/s.dt);if(y<MT||y>H)continue;ctx.beginPath();ctx.moveTo(ML-5,y);ctx.lineTo(ML,y);ctx.stroke();ctx.fillText(Math.round(t),ML-8,y+4)}
-  ctx.save();ctx.translate(12,H/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText('TWT (ms)',0,0);ctx.restore();
+  for(let t=0;t<=tmax;t+=ts){const y=py(t/unitS);if(y<MT||y>H)continue;ctx.beginPath();ctx.moveTo(ML-5,y);ctx.lineTo(ML,y);ctx.stroke();ctx.fillText(Math.round(t),ML-8,y+4)}
+  ctx.save();ctx.translate(12,H/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillText(dep?'Depth ('+VEL.unit+')':'TWT (ms)',0,0);ctx.restore();
   // x axis
   const xs=Math.max(1,Math.round(niceStep((W-ML)/v.sx,8)));ctx.textAlign='center';
   for(let i=0;i<S.sec.nx;i+=xs){const x=px(i);if(x<ML||x>W)continue;ctx.beginPath();ctx.moveTo(x,MT-5);ctx.lineTo(x,MT);ctx.stroke();ctx.fillText(xNumOf(i),x,MT-9)}
@@ -549,10 +559,10 @@ function drawSec(){
 }
 function hoverInfo(){
   const s=S.segy,m=S.mouse;if(!s||!S.sec||!m)return null;
-  const xi=Math.round((m.x-S.view.ox)/S.view.sx-0.5),ti=(m.y-S.view.oy)/S.view.sy;
+  const xi=Math.round((m.x-S.view.ox)/S.view.sx-0.5),row=(m.y-S.view.oy)/S.view.sy,ti=rowTi(xi,row);
   if(xi<0||xi>=S.sec.nx||ti<0||ti>=s.ns)return null;
   const a=S.sec.data[xi*s.ns+Math.min(s.ns-1,Math.floor(ti))];
-  return I18N[lang].hover({axis:S.type==='il'?T('il'):T('xl'),line:lineNumber(),other:S.type==='il'?T('xl'):T('il'),x:xNumOf(xi),t:(ti*s.dt).toFixed(0),a:a.toFixed(1)})
+  return I18N[lang].hover({axis:S.type==='il'?T('il'):T('xl'),line:lineNumber(),other:S.type==='il'?T('xl'):T('il'),x:xNumOf(xi),t:(ti*s.dt).toFixed(0),a:a.toFixed(1)})+(depthOn()?'   depth '+Math.round(row*VEL.dz)+' '+VEL.unit+' = '+(ti*s.dt).toFixed(0)+' ms TWT':'')
 }
 
 /* ---------- view modes: section / map / 3D ---------- */
@@ -729,6 +739,17 @@ function drawMap(){
   let cbar=null;
   if((S.bg==='slice'||S.bg==='srgb')&&S.slice){const im=sliceImg();ctx.imageSmoothingEnabled=false;ctx.drawImage(im,v.ox,v.oy,w,h);ctx.imageSmoothingEnabled=true}
   else if(S.bg==='hslice'){if(S.hs){ctx.imageSmoothingEnabled=true;ctx.drawImage(S.hs.img,mX(-0.5),mY(-0.5),s.nXL*v.s,s.nIL*v.s)}else{ctx.fillStyle='#9aa7b4';ctx.font='13px system-ui';ctx.textAlign='center';ctx.fillText('Pick at least 3 points on a horizon, then wait for the horizon slice',v.ox+w/2,v.oy+h/2)}}
+  else if(S.bg==='hdepth'||S.bg==='hdipdeg'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));
+    ctx.fillStyle='#9aa7b4';ctx.font='13px system-ui';ctx.textAlign='center';
+    if(!gr)ctx.fillText('Pick at least 3 points on a horizon first',v.ox+w/2,v.oy+h/2);
+    else if(!VEL.seg)ctx.fillText('Load a velocity cube first (Velocity and depth, left)',v.ox+w/2,v.oy+h/2);
+    else{const a=surfAttrD(gr,S.bg);
+      if(!a)ctx.fillText('Converting horizon to depth...',v.ox+w/2,v.oy+h/2);
+      else if(a.need)ctx.fillText('Enter the inline and crossline bin sizes (Velocity and depth, left) to get dip in degrees',v.ox+w/2,v.oy+h/2);
+      else{ctx.imageSmoothingEnabled=true;ctx.drawImage(a.img,mX(0),mY(0),(s.nXL-1)*v.s,(s.nIL-1)*v.s);
+        if(S.bg==='hdipdeg'){const stp=Math.max(3,Math.round(gr.gx/22));ctx.strokeStyle='#fff';ctx.lineWidth=1.5;
+          for(let j=stp;j<gr.gy-1;j+=stp)for(let i=stp;i<gr.gx-1;i+=stp){const az=a.az[j*gr.gx+i],dp=a.v[j*gr.gx+i];if(isNaN(az)||dp<0.05*a.mx)continue;const pxx=mX(i*a.cx),pyy=mY(j*a.cy),L2=Math.min(stp*a.cx*v.s*0.8,6+14*Math.min(1,dp/a.mx)),ax=Math.cos(az*Math.PI/180),ay=Math.sin(az*Math.PI/180);
+            ctx.beginPath();ctx.moveTo(pxx-ax*L2/2,pyy-ay*L2/2);ctx.lineTo(pxx+ax*L2/2,pyy+ay*L2/2);ctx.stroke();ctx.beginPath();ctx.arc(pxx+ax*L2/2,pyy+ay*L2/2,2.2,0,6.3);ctx.fillStyle='#fff';ctx.fill()}}}}}
   else if(S.bg==='hdip'||S.bg==='haz'||S.bg==='hcurv'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));
     if(gr){const a=surfAttr(gr,S.bg);ctx.imageSmoothingEnabled=true;ctx.drawImage(a.img,mX(0),mY(0),(s.nXL-1)*v.s,(s.nIL-1)*v.s);
       if(S.bg==='haz'||S.bg==='hdip'){/* arrows: direction of steepest increase of time, so the result is not colour only */
@@ -768,7 +789,7 @@ function drawMap(){
   if(S._gs){ctx.textAlign='right';for(let i=0;i<s.nIL;i+=S._gs.si){const y=mY(i);if(y<MT||y>H)continue;ctx.fillText(ilNum(i),ML-6,y+4)}
     ctx.textAlign='center';for(let j=0;j<s.nXL;j+=S._gs.sx){const x=mX(j);if(x<ML||x>W-MR)continue;ctx.fillText(xlNum(j),x,MT-9)}}
   ctx.textAlign='left';ctx.fillStyle='#e8edf2';
-  const bgName=S.bg==='hslice'?'horizon slice '+(S.hs?S.hs.name+', '+(S.attr&&S.attr!=='amp'?S.attr:'amplitude'):'(not ready)'):S.bg==='slice'?'time slice '+(S.slice?S.slice.tms+' ms':'(not loaded)'):S.bg==='srgb'?'time slice RGB blend: red '+fval('f1')+' Hz, green '+fval('f2')+' Hz, blue '+fval('f3')+' Hz'+(S.slice?' at '+S.slice.tms+' ms':' (not loaded)')+' - colour-only view, use single frequency for a colorblind-safe check':(S.bg==='hdip'||S.bg==='haz'||S.bg==='hcurv')&&mapHorizon()?'horizon '+surfName()+': '+mapHorizon().name+(S.bg==='haz'?' (0 deg = towards higher crossline, 90 deg = towards higher inline, arrows point to deeper time)':S.bg==='hdip'?' (ms per trace spacing, arrows point to deeper time; depth dip needs velocity and bin size)':' (ms per trace spacing squared, + and - by palette, see colorbar)'):S.bg==='hor'&&mapHorizon()?'horizon time: '+mapHorizon().name:'no background';
+  const bgName=S.bg==='hslice'?'horizon slice '+(S.hs?S.hs.name+', '+(S.attr&&S.attr!=='amp'?S.attr:'amplitude'):'(not ready)'):S.bg==='slice'?'time slice '+(S.slice?S.slice.tms+' ms'+velSliceNote():'(not loaded)'):S.bg==='srgb'?'time slice RGB blend: red '+fval('f1')+' Hz, green '+fval('f2')+' Hz, blue '+fval('f3')+' Hz'+(S.slice?' at '+S.slice.tms+' ms':' (not loaded)')+' - colour-only view, use single frequency for a colorblind-safe check':(S.bg==='hdepth'||S.bg==='hdipdeg')&&mapHorizon()?(S.bg==='hdepth'?'horizon depth: ':'horizon dip in degrees: ')+mapHorizon().name+' ('+(VEL.seg?'velocity '+VEL.name+', '+({int:'interval',rms:'RMS',avg:'average'})[VEL.type]+', '+VEL.unit+(S.bg==='hdipdeg'?'; arrows point down-dip, 0 deg = towards higher crossline':'')+')':'no velocity cube'):(S.bg==='hdip'||S.bg==='haz'||S.bg==='hcurv')&&mapHorizon()?'horizon '+surfName()+': '+mapHorizon().name+(S.bg==='haz'?' (0 deg = towards higher crossline, 90 deg = towards higher inline, arrows point to deeper time)':S.bg==='hdip'?' (ms per trace spacing, arrows point to deeper time; depth dip needs velocity and bin size)':' (ms per trace spacing squared, + and - by palette, see colorbar)'):S.bg==='hor'&&mapHorizon()?'horizon time: '+mapHorizon().name:'no background';
   ctx.fillText('Map view. Rows: inline, columns: crossline. Background: '+bgName,ML+6,14);
   ctx.save();ctx.translate(12,H/2);ctx.rotate(-Math.PI/2);ctx.textAlign='center';ctx.fillStyle='#9aa7b4';ctx.fillText('Inline',0,0);ctx.restore();
   ctx.textAlign='center';ctx.fillText('Crossline',ML+(W-ML-MR)/2,MT-24<12?12:28);
@@ -823,6 +844,9 @@ function cbarInfo(){
   const g=+$('gain').value;
   if(S.bg==='hor'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));if(!gr)return null;
     return {L:PALS.civ,top:Math.round(gr.mn)+' ms',mid:String(Math.round((gr.mn+gr.mx)/2)),bot:Math.round(gr.mx)+' ms',note:'shallow'}}
+  if(S.bg==='hdepth'||S.bg==='hdipdeg'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));if(!gr||!VEL.seg)return null;const a=surfAttrD(gr,S.bg);if(!a||a.need)return null;
+    if(S.bg==='hdepth')return {L:PALS.civ,top:Math.round(a.mx)+' '+VEL.unit,mid:String(Math.round((a.mn+a.mx)/2)),bot:Math.round(a.mn)+' '+VEL.unit,note:'depth (shallow = bottom)'};
+    return {L:PALS.civ,top:fmtN(a.mx)+' deg',mid:fmtN(a.mx/2),bot:'0',note:'dip'}}
   if(S.bg==='hdip'||S.bg==='haz'||S.bg==='hcurv'){const it=mapHorizon();const gr=it&&gridHorizon(it,Math.min(s.nXL,140),Math.min(s.nIL,140));if(!gr)return null;const a=surfAttr(gr,S.bg);
     if(S.bg==='hdip')return {L:PALS.civ,top:fmtN(a.mx)+' ms/tr',mid:fmtN(a.mx/2),bot:'0',note:'dip'};
     if(S.bg==='haz')return {L:PALS.civ,top:'360 deg',mid:'180',bot:'0 deg',note:'direction'};
@@ -963,7 +987,7 @@ function trackLine(data,nx,ns,x0,t0,pol,jump,jump0,minAmp){
   return out}
 function seedAt(e){
   const rect=cv.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
-  if(x<ML||y<MT)return null;const xi=Math.round((x-S.view.ox)/S.view.sx-0.5),ti=(y-S.view.oy)/S.view.sy;
+  if(x<ML||y<MT)return null;const xi=Math.round((x-S.view.ox)/S.view.sx-0.5),ti=rowTi(Math.round((x-S.view.ox)/S.view.sx-0.5),(y-S.view.oy)/S.view.sy);
   if(xi<0||xi>=S.sec.nx||ti<0||ti>S.segy.ns-1)return null;return {xi,tms:ti*S.segy.dt+fsh(xi),idx:xi}}
 function trkOpts(){return {jump:Math.max(1,+$('trkJump').value||4),minAmp:S.clip*(+$('trkMin').value||0)/100,stride:Math.max(1,+$('trkStrideXL').value||1)}}
 function putPick(it,p){const o=it.points.findIndex(q=>q.il===p.il&&q.xl===p.xl);if(o>=0)it.points[o]=p;else it.points.push(p)}
@@ -1005,7 +1029,7 @@ async function track3D(il0,xl0,tms){
 function mkPoint(e){
   const s=S.segy,rect=cv.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
   if(x<ML||y<MT)return null;
-  const xi=Math.round((x-S.view.ox)/S.view.sx-0.5);let ti=(y-S.view.oy)/S.view.sy;
+  const xi=Math.round((x-S.view.ox)/S.view.sx-0.5);let ti=rowTi(xi,(y-S.view.oy)/S.view.sy);
   if(xi<0||xi>=S.sec.nx||ti<0||ti>s.ns-1)return null;
   ti+=fsh(xi)/s.dt;
   let tt=ti;if($('snap').checked){const sn=snapExt(xi,ti);if(sn!==null)tt=sn}
@@ -1093,7 +1117,7 @@ $('bReindex').onclick=()=>{if(S.segy)loadFile(S.segy.file)};
 $('bSave').onclick=()=>{download('seismic_picks.json',JSON.stringify(stateObj(),null,1),'application/json');status(T('saved'))};
 $('bLoad').onclick=()=>$('fileJson').click();
 $('fileJson').onchange=async e=>{const f=e.target.files[0];if(!f)return;applyState(JSON.parse(await f.text()));draw();autosave();status(T('loaded'))};
-$('bCsv').onclick=()=>download('seismic_picks.csv',csv(),'text/csv');
+$('bCsv').onclick=async()=>download('seismic_picks.csv',await csvD(),'text/csv');
 $('sIL').onclick=()=>{if(!S.segy)return;S.type='il';S.k=S.ilK;showSection(false)};
 $('sXL').onclick=()=>{if(!S.segy||!S.segy.is3d)return;S.type='xl';S.k=S.xlK;showSection(false)};
 function setK(k){if(!S.segy)return;const max=(S.type==='il'?S.segy.nIL:S.segy.nXL)-1;k=Math.max(0,Math.min(max,k));if(k===S.k)return;S.k=k;S[S.type+'K']=k;
@@ -1154,6 +1178,116 @@ window.addEventListener('resize',resize);
 
 setLang('en');setMode('pick');
 
+
+/* ===== Velocity cube, time/depth conversion ===== */
+const VEL={seg:null,name:'',type:'int',unit:'m',axis:'time',sec:null,key:'',zt:null,inv:null,dz:0,zmax:0,cache:new Map(),dg:new WeakMap(),pend:new Set()};
+function velOn(){return !!VEL.seg}
+function depthOn(){return VEL.axis==='depth'&&!!VEL.seg&&!!VEL.zt}
+/* depth (TWT -> depth) at every sample of one velocity trace */
+function velZ(v,ns,dtms,type){
+  const dts=dtms/1000,z=new Float32Array(ns),cl=new Float64Array(ns);let last=0,first=0;
+  for(let i=0;i<ns;i++){const c=v[i];if(c>0&&isFinite(c)){last=c;if(!first)first=c}cl[i]=last}
+  if(!first){for(let i=0;i<ns;i++)z[i]=i*0.001;return z}
+  for(let i=0;i<ns&&!cl[i];i++)cl[i]=first;
+  if(type==='avg'){z[0]=0;for(let i=1;i<ns;i++)z[i]=Math.max(z[i-1]+0.0005,cl[i]*i*dts/2);return z}
+  const vi=new Float64Array(ns);vi[0]=cl[0];
+  for(let i=1;i<ns;i++){
+    if(type==='rms'){const q=i*cl[i]*cl[i]-(i-1)*cl[i-1]*cl[i-1];let u=Math.sqrt(q>0?q:0);const lo=0.5*cl[i],hi=2*cl[i];vi[i]=u<lo?lo:u>hi?hi:u}
+    else vi[i]=cl[i]}
+  z[0]=0;for(let i=1;i<ns;i++)z[i]=z[i-1]+Math.max(0.0005,0.25*(vi[i-1]+vi[i])*dts);
+  return z}
+function interpZ(z,ti){const n=z.length;if(ti<=0)return z[0]+ti*(z[1]-z[0]);if(ti>=n-1)return z[n-1]+(ti-(n-1))*(z[n-1]-z[n-2]);const a=Math.floor(ti),f=ti-a;return z[a]*(1-f)+z[a+1]*f}
+function sameGeom(sg){const m=S.segy;if(sg.ns!==m.ns||sg.nIL!==m.nIL||sg.nXL!==m.nXL||sg.il0!==m.il0||sg.xl0!==m.xl0||Math.abs(sg.dt-m.dt)>1e-6)throw new Error('geometry differs from the loaded cube (samples, sample rate, inline/crossline count or first line numbers)')}
+async function velSetFile(file){
+  try{const sg=new Segy(file);await sg.init(+$('byteIL').value,+$('byteXL').value);sameGeom(sg);VEL.seg=sg;VEL.name=file.name;VEL.cache.clear();VEL.key='';VEL.zt=null;VEL.dg=new WeakMap();
+    velInfo('Loaded '+file.name+'. Check the type and units below match the file.')}
+  catch(e){VEL.seg=null;VEL.name='';VEL.zt=null;velInfo('Velocity cube not used: '+e.message)}
+  await velRefresh()}
+function velInfo(t){$('velInfo').textContent=t}
+async function velRefresh(){
+  if(S.segy&&S.sec){await showSection(false)}
+  if(S.vmode!=='sec')refreshView();else draw()}
+async function velSec(type,k){const key=type+':'+k;if(VEL.cache.has(key))return VEL.cache.get(key);const sec=await VEL.seg.section(type,k);VEL.cache.set(key,sec);if(VEL.cache.size>24)VEL.cache.delete(VEL.cache.keys().next().value);return sec}
+/* per-section depth tables for the section depth axis */
+async function velPrep(){
+  VEL.zt=null;VEL.inv=null;
+  if(!VEL.seg||VEL.axis!=='depth'||!S.sec)return;
+  const nx=S.sec.nx,ns=S.segy.ns,dt=S.segy.dt;
+  const vs=await velSec(S.type,S.k);if(vs.data.length!==S.sec.data.length)return;
+  const zt=new Float32Array(nx*ns);let zmax=0;
+  for(let x=0;x<nx;x++){const z=velZ(vs.data.subarray(x*ns,(x+1)*ns),ns,dt,VEL.type);zt.set(z,x*ns);if(z[ns-1]>zmax)zmax=z[ns-1]}
+  const dz=zmax/(ns-1),inv=new Float32Array(nx*ns);
+  for(let x=0;x<nx;x++){const o=x*ns;let a=0;for(let r=0;r<ns;r++){const zr=r*dz;if(zr>zt[o+ns-1]+1e-6){inv[o+r]=-1;continue}while(a<ns-2&&zt[o+a+1]<zr)a++;const z0=zt[o+a],z1=zt[o+a+1],f=z1>z0?(zr-z0)/(z1-z0):0;inv[o+r]=Math.max(0,a+Math.min(1,Math.max(0,f)))}}
+  VEL.zt=zt;VEL.inv=inv;VEL.dz=dz;VEL.zmax=zmax}
+function rowOf(x,tms){
+  if(!depthOn())return tms/S.segy.dt;
+  const ns=S.segy.ns,xi=Math.max(0,Math.min(S.sec.nx-1,Math.round(x)));
+  return interpZ(VEL.zt.subarray(xi*ns,(xi+1)*ns),tms/S.segy.dt)/VEL.dz}
+function rowTi(xi,row){
+  if(!depthOn())return row;
+  const ns=S.segy.ns;if(xi<0||xi>=S.sec.nx||row<0||row>ns-1)return -1;
+  const a=Math.floor(row),f=row-a,o=xi*ns,i0=VEL.inv[o+a],i1=VEL.inv[o+Math.min(ns-1,a+1)];
+  if(i0<0)return -1;return i1<0?i0:i0*(1-f)+i1*f}
+function imgToDepth(c){
+  if(!depthOn()||!c)return c;const nx=S.sec.nx,ns=S.segy.ns,g=c.getContext('2d'),src=g.getImageData(0,0,nx,ns).data;
+  const o=document.createElement('canvas');o.width=nx;o.height=ns;const og=o.getContext('2d'),im=og.createImageData(nx,ns);
+  for(let x=0;x<nx;x++)for(let r=0;r<ns;r++){const tf=VEL.inv[x*ns+r],d=(r*nx+x)*4;
+    if(tf<0){im.data[d]=13;im.data[d+1]=16;im.data[d+2]=20;im.data[d+3]=255;continue}
+    const a=Math.floor(tf),b=Math.min(ns-1,a+1),f=tf-a,s0=(a*nx+x)*4,s1=(b*nx+x)*4;
+    for(let k=0;k<3;k++)im.data[d+k]=src[s0+k]*(1-f)+src[s1+k]*f;im.data[d+3]=255}
+  og.putImageData(im,0,0);return o}
+const _renderImage0=renderImage;
+renderImage=function(){_renderImage0();if(depthOn())S.img=imgToDepth(S.img)};
+/* depth for any (il, xl, twt) from the velocity cube; null if no velocity */
+async function velDepthAt(il,xl,tms){
+  if(!VEL.seg)return null;const m=S.segy,a=Math.round((il-m.il0)/m.ilStep),b=Math.round((xl-m.xl0)/m.xlStep);
+  if(a<0||a>=m.nIL||b<0||b>=m.nXL)return null;const sec=await velSec('il',a),ns=m.ns;
+  return interpZ(velZ(sec.data.subarray(b*ns,(b+1)*ns),ns,m.dt,VEL.type),tms/m.dt)}
+async function csvD(){
+  if(!VEL.seg)return csv();
+  const u=VEL.unit==='ft'?'ft':'m';const rows=['kind,name,stick,inline,crossline,twt_ms,depth_'+u];const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
+  const all=[];for(const it of S.items)for(const p of it.points)all.push({it,p});all.sort((x,y)=>x.p.il-y.p.il);
+  const res=new Map();for(const {it,p} of all){const d=await velDepthAt(p.il,p.xl,p.t);res.set(p,d)}
+  for(const it of S.items)for(const p of it.points){const d=res.get(p);rows.push([it.kind,q(it.name),p.stick||0,p.il,p.xl,p.t,d==null?'':d.toFixed(1)].join(','))}
+  return rows.join('\n')}
+/* horizon depth grid from the time grid and the velocity cube (async, cached per grid) */
+function depthGrid(gr){
+  if(VEL.dg.has(gr))return VEL.dg.get(gr);
+  if(!VEL.seg||VEL.pend.has(gr))return null;VEL.pend.add(gr);
+  (async()=>{const m=S.segy,{gx,gy,v}=gr,out=new Float32Array(gx*gy).fill(NaN);
+    for(let j=0;j<gy;j++){const a=Math.round(gy>1?j/(gy-1)*(m.nIL-1):0),sec=await velSec('il',a);
+      for(let i=0;i<gx;i++){const t=v[j*gx+i];if(isNaN(t))continue;const b=Math.round(gx>1?i/(gx-1)*(m.nXL-1):0);
+        out[j*gx+i]=interpZ(velZ(sec.data.subarray(b*m.ns,(b+1)*m.ns),m.ns,m.dt,VEL.type),t/m.dt)}}
+    VEL.dg.set(gr,out);VEL.pend.delete(gr);draw()})();
+  return null}
+function surfAttrD(gr,kind){
+  const D=depthGrid(gr);if(!D)return null;const s=S.segy,gx=gr.gx,gy=gr.gy,key='_sd'+kind+'|'+$('binIL').value+'|'+$('binXL').value;
+  if(gr[key])return gr[key];
+  const cx=(s.nXL-1)/(gx-1),cy=(s.nIL-1)/(gy-1),N=gx*gy,A=new Float32Array(N).fill(NaN),Z=new Float32Array(N).fill(NaN);
+  const bx=+$('binXL').value||0,by=+$('binIL').value||0;
+  let mn=Infinity,mx=-Infinity;
+  if(kind==='hdepth'){for(let i=0;i<N;i++){const d=D[i];if(isNaN(d))continue;A[i]=d;if(d<mn)mn=d;if(d>mx)mx=d}}
+  else{if(!(bx>0&&by>0))return {need:'bins'};
+    for(let j=1;j<gy-1;j++)for(let i=1;i<gx-1;i++){const l=D[j*gx+i-1],r=D[j*gx+i+1],u=D[(j-1)*gx+i],d=D[(j+1)*gx+i];if(isNaN(l)||isNaN(r)||isNaN(u)||isNaN(d))continue;
+      const gxx=(r-l)/(2*cx*bx),gyy=(d-u)/(2*cy*by);A[j*gx+i]=Math.atan(Math.hypot(gxx,gyy))*180/Math.PI;let az=Math.atan2(gyy,gxx)*180/Math.PI;if(az<0)az+=360;Z[j*gx+i]=az}
+    const f=[];for(let i=0;i<N;i++)if(!isNaN(A[i]))f.push(A[i]);f.sort((a,b)=>a-b);mn=0;mx=f.length?f[Math.floor(f.length*0.98)]:1;mx=mx||1}
+  const cv2=document.createElement('canvas');cv2.width=gx;cv2.height=gy;const g=cv2.getContext('2d'),im=g.createImageData(gx,gy),L=PALS.civ,span=(mx-mn)||1;
+  for(let i=0;i<N;i++){const o=i*4;if(isNaN(A[i])){im.data[o+3]=0;continue}const q=Math.round(Math.max(0,Math.min(1,(A[i]-mn)/span))*255);im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
+  g.putImageData(cv2.getContext('2d').getImageData(0,0,1,1),0,0);g.putImageData(im,0,0);
+  return gr[key]={img:cv2,mn,mx,az:Z,v:A,cx,cy,gx,gy}}
+function velSliceNote(){
+  /* depth range of the loaded time slice from the centre inline's velocity */
+  const sec=VEL.seg&&VEL.cache.get('il:'+Math.floor(S.segy.nIL/2));if(!sec||!S.slice)return '';
+  const m=S.segy,ns=m.ns,ti=S.slice.tms/m.dt;let lo=Infinity,hi=-Infinity;
+  for(let x=0;x<m.nXL;x++){const d=interpZ(velZ(sec.data.subarray(x*ns,(x+1)*ns),ns,m.dt,VEL.type),ti);if(d<lo)lo=d;if(d>hi)hi=d}
+  return ' (about '+Math.round(lo)+' to '+Math.round(hi)+' '+VEL.unit+' depth on the centre inline)'}
+$('velLoad').onclick=()=>$('velFile').click();
+$('velFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)velSetFile(f)};
+$('velClear').onclick=()=>{VEL.seg=null;VEL.name='';VEL.zt=null;VEL.axis='time';$('velAxis').value='time';VEL.cache.clear();velInfo('Velocity cleared.');velRefresh()};
+$('velType').onchange=e=>{VEL.type=e.target.value;VEL.dg=new WeakMap();VEL.key='';velRefresh()};
+$('velUnit').onchange=e=>{VEL.unit=e.target.value;VEL.dg=new WeakMap();velRefresh()};
+$('velAxis').onchange=e=>{if(e.target.value==='depth'&&!VEL.seg){velInfo('Load a velocity cube first.');e.target.value='time';return}VEL.axis=e.target.value;velRefresh()};
+for(const id of ['binIL','binXL'])$(id).onchange=()=>{draw()};
 /* ===== Stage 3: AVO / DHI checks. Real angle stacks (near, mid, far, ultra-far) if loaded, otherwise SYNTHETIC stacks modelled from the post-stack section ===== */
 const AVO={slots:[{label:'Near',ang:5},{label:'Mid',ang:20},{label:'Far',ang:35},{label:'Ultra-far',ang:45}],bgK:0.15,lensK:1.5,noise:0.05,err:''};
 function avoCompute(list,synthetic){
@@ -1260,6 +1394,24 @@ $('avoBtn').onclick=avoShow;
   const am=h.match(/apal=(\w+)/);if(am){$('apal').value=am[1];$('apal').onchange({target:$('apal')})}
   if(h.includes('flat')){S.flat=true;$('flat').checked=true}
   if(h.includes('xl')){S.type='xl';S.k=S.xlK=50;await showSection(true)}
+  const _tok=h.replace('#','').split(',');
+  const mkVel=async(type)=>{const base=new Uint8Array(await makeDemoSegy().arrayBuffer());const m=S.segy,tsz=240+m.ns*4,dv=new DataView(base.buffer);
+    for(let i=0;i<m.nIL;i++)for(let j=0;j<m.nXL;j++){const o=3600+(i*m.nXL+j)*tsz;let ss=0;
+      for(let t=0;t<m.ns;t++){const vi=2000+1.2*(t*m.dt)+0.8*j;let val;
+        if(type==='int')val=vi;else if(type==='rms'){if(t>0)ss+=vi*vi;val=t===0?vi:Math.sqrt(ss/t)}
+        else{ /* average: 2 z / t with trapezoid */ val=0}
+        dv.setFloat32(o+240+t*4,val)}
+      if(type==='avg'){let z=0,vp=2000+0.8*j;for(let t=0;t<m.ns;t++){const vi=2000+1.2*(t*m.dt)+0.8*j;if(t>0)z+=0.25*(vp+vi)*(m.dt/1000);vp=vi;dv.setFloat32(o+240+t*4,t===0?vi:2*z/(t*m.dt/1000))}}}
+    return new File([base],'test_vel_'+type+'.sgy')};
+  if(_tok.includes('velcheck')){await showSection(true);const out={};const tt=1000,j=45,il=S.segy.il0+30,xl=S.segy.xl0+j;
+    out.analytic=0.5*((2000+0.8*j)*1+600*1);
+    for(const ty of ['int','rms','avg']){document.title='V1 '+ty+' '+Math.round(performance.now());VEL.type=ty;$('velType').value=ty;await velSetFile(await mkVel(ty));out[ty]=await velDepthAt(il,xl,tt);
+      VEL.axis='depth';$('velAxis').value='depth';await showSection(false);const r=rowOf(j,tt),ti=rowTi(j,r);out[ty+'_rt_ms']=ti*S.segy.dt;VEL.axis='time';await showSection(false)}
+    window.VELCHK=out}
+  const _vt=['int','rms','avg'].find(k=>_tok.includes('vel'+k));
+  if(_vt){VEL.type=_vt;$('velType').value=_vt;await velSetFile(await mkVel(_vt));
+    if(_tok.includes('depth')){VEL.axis='depth';$('velAxis').value='depth';await showSection(false)}
+    const bm=h.match(/bin=(\d+)/);if(bm){$('binIL').value=bm[1];$('binXL').value=bm[1]}}
   if(h.includes('picks')){
     S.items=[];S.sel=-1;addItem('horizon');addItem('horizon');addItem('fault');
     const tOf=(L,i,j)=>{const base=[40,75,110,150,185,215][L];const dip=0.18*j-0.12*i+6*Math.sin(j/14+L)+(L%2?4:-3)*Math.cos(i/11);const th=(0.55*j+0.35*i)>38?9:0;return Math.round(base+dip*0.6+th)*s.dt};
@@ -1277,7 +1429,7 @@ $('avoBtn').onclick=avoShow;
     if(h.includes('track3')){await track3D(30,20,tOf(1,30,20));S.cam.az=-0.7;S.cam.el=0.55}
     else{trackSection(20,tOf(1,30,20));}
   }
-  for(const b of ['hdip','haz','hcurv'])if(h.replace('#','').split(',').includes(b)){S.bg=b;$('mapBg').value=b}
+  for(const b of ['hdip','haz','hcurv','hdepth','hdipdeg'])if(h.replace('#','').split(',').includes(b)){S.bg=b;$('mapBg').value=b}
   if(h.includes('srgb')){S.bg='srgb';$('mapBg').value='srgb'}
   if(h.includes('map'))setView('map');
   if(h.includes('3d')){S.cam.az=-0.7;S.cam.el=0.55;setView('3d')}
@@ -1307,7 +1459,7 @@ $('avoBtn').onclick=avoShow;
     q.font='13px sans-serif';q.fillText('Inline '+ilNum(S.k)+', demo synthetic cube. Fault near crossline index '+fx+'. Diff scale: blue negative, white 0, orange positive, full colour = +-clip of the section. Mean |diff|: fault columns '+(fs/fc).toFixed(1)+', elsewhere '+(os/oc).toFixed(1)+'. Samples outside input range: '+oor+'.',4,Hh+52);
     window.CMPSTAT={faultMean:fs/fc,otherMean:os/oc,oor,maxdiff:mx,clip};}
   await refreshView();
-  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'');
+  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'');
 })();
 </script>
 </body>
