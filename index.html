@@ -58,6 +58,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <details style="margin-top:6px"><summary>Coordinate converter</summary><div id="cvFromHost"></div><div class="row"><label>X / lon</label><input type="number" step="any" id="cvX" style="width:100px"><label>Y / lat</label><input type="number" step="any" id="cvY" style="width:100px"></div><div id="cvToHost"></div><div class="row"><button id="cvGo">Convert</button></div><div class="hint" id="cvOut">Converts one point between any two systems. Accuracy notes: UTM, Web Mercator and WGS84 match PROJ to about 1e-8 m; ITM and BNG match PROJ to about 2 cm (datum shift by 7-parameter Helmert, so real-world accuracy is the datum model's, roughly 0.5 to 2 m).</div></details>
     <div class="row"><button id="projSave">Save project</button><button id="projOpen">Open project</button><button id="projNew">New</button><input type="file" id="projFile" hidden accept=".seisproj,.zip"></div>
     <div class="row" style="margin-top:6px"><button id="projLas">Add well (LAS)</button><button id="projLasDemo">Add generated test well</button><input type="file" id="projLasFile" hidden multiple accept=".las,.LAS,.txt"></div>
+    <div class="row" style="margin-top:6px"><button id="projShp">Add shapefile (.shp + .dbf + .prj)</button><button id="projMap">Project map</button><input type="file" id="projShpFile" hidden multiple accept=".shp,.dbf,.prj,.shx,.cpg"></div>
     <div id="projList" style="margin-top:6px"></div>
     <div class="hint">A project holds several datasets and your picks. It is saved as one .seisproj file (a zip: project.json plus the original SEG-Y files). Everything stays on your computer. Velocity cubes are not saved in the project yet.</div>
   </section>
@@ -221,6 +222,9 @@ class Segy{
     for(let k=0;k<count;k++){const o=k*this.tsize;
       out.push({il:dv.getInt32(o+this.byteIL-1,this.le),xl:dv.getInt32(o+this.byteXL-1,this.le)})}
     return out}
+  async xyAt(i){const dv=new DataView(await this.file.slice(3600+i*this.tsize,3600+i*this.tsize+240).arrayBuffer());let sc=dv.getInt16(70,this.le),x=dv.getInt32(72,this.le),y=dv.getInt32(76,this.le);const f=sc>0?sc:(sc<0?1/-sc:1);return [x*f,y*f]}
+  async outline(){const n=this.n;let idx;if(this.is3d){const nx=this.nXL,ni=this.nIL;idx=[0,nx-1,(ni-1)*nx+nx-1,(ni-1)*nx]}else idx=[0,n-1];
+    const pts=[];for(const i of idx)pts.push(await this.xyAt(i));if(pts.every(p=>p[0]===0&&p[1]===0))return null;return pts}
   async index(){
     const first=await this.hdrs(0,1);const il0=first[0].il;
     let k=0,xs=[];const block=1000;let done=false;
@@ -300,7 +304,7 @@ function makeDemoSegy(){
     }
     for(let t=0;t<ns;t++)refl[t]+=rnd()*0.08;
     const o=3600+(i*nXL+j)*tsize;
-    dv.setInt32(o+188,il0+i);dv.setInt32(o+192,xl0+j);
+    dv.setInt32(o+188,il0+i);dv.setInt32(o+192,xl0+j);dv.setInt16(o+70,1);dv.setInt32(o+72,700000+25*j);dv.setInt32(o+76,3550000+25*i);
     dv.setUint16(o+114,ns);dv.setUint16(o+116,dtUs);
     for(let t=0;t<ns;t++){let s=0;for(let k=-12;k<=12;k++){const q=t-k;if(q>=0&&q<ns)s+=refl[q]*ric[k+12]}
       s+=rnd()*0.06;dv.setFloat32(o+240+t*4,s*1000)}
@@ -1538,7 +1542,7 @@ function makeDemoLasText(i0,j0){
     t+=step/v*2000;while(qi<tl.length&&t>=tl[qi]){zl.push(d+step);qi++}}
   const H=['~VERSION INFORMATION',' VERS.                  2.0   : CWLS LOG ASCII STANDARD - VERSION 2.0',' WRAP.                   NO   : One line per depth step','~WELL INFORMATION',
     ' STRT.M '+rows[0][0].toFixed(2)+'  : START DEPTH',' STOP.M '+rows[rows.length-1][0].toFixed(2)+'  : STOP DEPTH',' STEP.M '+step+'  : STEP',' NULL. -999.25 : NULL VALUE',
-    ' WELL. GENERATED-TEST-WELL-1 : WELL (generated to match the demo cube, not real data)',' UWI . GEN-0001 : UWI',' FLD . DEMO : FIELD',' XCOORD.M 700000.0 : X (generated)',' YCOORD.M 3550000.0 : Y (generated)',
+    ' WELL. GENERATED-TEST-WELL-1 : WELL (generated to match the demo cube, not real data)',' UWI . GEN-0001 : UWI',' FLD . DEMO : FIELD',' XCOORD.M 701125.0 : X (generated, UTM 36N, inside the demo cube)',' YCOORD.M 3550750.0 : Y (generated, UTM 36N, inside the demo cube)',
     '~CURVE INFORMATION',' DEPT.M : MEASURED DEPTH BELOW KB',' DT  .US/M : Sonic (generated)',' RHOB.K/M3 : Bulk density (generated)',' GR  .GAPI : Gamma ray (generated)',' NPHI.V/V : Neutron porosity (generated)',
     '~PARAMETER INFORMATION',' EKB .M '+KB+' : Kelly bushing elevation (generated)','~A'];
   const body=rows.map(r=>r.map((v,i)=>v.toFixed(i===0?2:3)).join(' '));
@@ -1616,6 +1620,60 @@ function xcorrBest(a,b,dt,maxLagMs,t,tA,tB){ // a=synthetic series, b=seismic se
     for(let i=0;i<n;i++){const ti=t[i],j=i+l;if(ti<tA||ti>tB||j<0||j>=n)continue;const x=a[i],y=b[j];sa+=x;sb+=y;saa+=x*x;sbb+=y*y;sab+=x*y;m++}
     if(m<8)continue;const cov=sab-sa*sb/m,va=saa-sa*sa/m,vb=sbb-sb*sb/m;const c=va>0&&vb>0?cov/Math.sqrt(va*vb):0;res.push([l*dt,c]);if(c>best.c)best={c,lag:l*dt}}
   return {best,res}}
+/* ---------- shapefile (shp/dbf/prj) read + write ---------- */
+function shpParse(buf){
+  const dv=new DataView(buf);if(buf.byteLength<100||dv.getInt32(0,false)!==9994)throw new Error('Not a shapefile (.shp file code 9994 missing)');
+  const stype=dv.getInt32(32,true);const feats=[];let o=100;const bbox=[dv.getFloat64(36,true),dv.getFloat64(44,true),dv.getFloat64(52,true),dv.getFloat64(60,true)];
+  const hasZ=[11,13,15,18].includes(stype);
+  while(o+8<=buf.byteLength){const clen=dv.getInt32(o+4,false)*2;const p=o+8;if(p+clen>buf.byteLength)break;const t=dv.getInt32(p,true);
+    if(t===0){feats.push({type:'null',parts:[]})}
+    else if(t===1||t===11||t===21){const z=t===11?dv.getFloat64(p+20,true):undefined;feats.push({type:'point',parts:[[[dv.getFloat64(p+4,true),dv.getFloat64(p+12,true)].concat(z!==undefined?[z]:[])]]})}
+    else if(t===8||t===18||t===28){const n=dv.getInt32(p+36,true);const pts=[];let q=p+40;for(let i=0;i<n;i++){pts.push([dv.getFloat64(q,true),dv.getFloat64(q+8,true)]);q+=16}
+      if(t===18){q+=16;for(let i=0;i<n;i++){pts[i].push(dv.getFloat64(q,true));q+=8}}feats.push({type:'point',parts:pts.map(a=>[a])})}
+    else if([3,13,23,5,15,25].includes(t)){const np=dv.getInt32(p+36,true),n=dv.getInt32(p+40,true);const parts=[];const idx=[];let q=p+44;for(let i=0;i<np;i++){idx.push(dv.getInt32(q,true));q+=4}
+      const pts=[];for(let i=0;i<n;i++){pts.push([dv.getFloat64(q,true),dv.getFloat64(q+8,true)]);q+=16}
+      if(t===13||t===15){q+=16;for(let i=0;i<n;i++){pts[i].push(dv.getFloat64(q,true));q+=8}}
+      for(let i=0;i<np;i++)parts.push(pts.slice(idx[i],i+1<np?idx[i+1]:n));
+      feats.push({type:(t===3||t===13||t===23)?'line':'polygon',parts})}
+    else throw new Error('Unsupported shape type '+t+' (supported: point, multipoint, polyline, polygon, with or without Z/M)');
+    o=p+clen}
+  return {shapeType:stype,bbox,feats,hasZ}}
+function dbfParse(buf){
+  const dv=new DataView(buf),n=dv.getUint32(4,true),hl=dv.getUint16(8,true),rl=dv.getUint16(10,true);const fields=[];
+  for(let o=32;o<hl-1&&dv.getUint8(o)!==0x0D;o+=32){let nm='';for(let i=0;i<11;i++){const c=dv.getUint8(o+i);if(!c)break;nm+=String.fromCharCode(c)}fields.push({name:nm,type:String.fromCharCode(dv.getUint8(o+11)),len:dv.getUint8(o+16)})}
+  let dec;try{dec=new TextDecoder('utf-8',{fatal:true})}catch(e){dec=new TextDecoder('latin1')}
+  const rows=[];for(let r=0;r<n;r++){const b=hl+r*rl;if(b+rl>buf.byteLength)break;const del=dv.getUint8(b)===0x2A;let p=b+1;const row={_deleted:del};
+    for(const f of fields){const raw=new Uint8Array(buf,p,f.len);let s;try{s=dec.decode(raw)}catch(e){s=new TextDecoder('latin1').decode(raw)}s=s.replace(/\0/g,'').trim();row[f.name]=(f.type==='N'||f.type==='F')?(s===''?null:Number(s)):(f.type==='L'?/^[YyTt]/.test(s):s);p+=f.len}
+    rows.push(row)}
+  return {fields,rows}}
+function prjToCrs(wkt){if(!wkt)return null;const u=wkt.toUpperCase();
+  let m=u.match(/UTM[_ ]ZONE[_ ]?(\d{1,2})\s*([NS])?/);if(m&&/WGS[_ ]?(19)?84/.test(u))return {kind:'utm',zone:+m[1],south:m[2]==='S'};
+  m=u.match(/EPSG[",: \[]+(326|327)(\d\d)/);if(m)return {kind:'utm',zone:+m[2],south:m[1]==='327'};
+  if(/ISRAEL(I)?[_ ]?(TM|GRID_05\/12)|ITM/.test(u))return {kind:'itm'};
+  if(/BRITISH[_ ]NATIONAL[_ ]GRID|OSGB/.test(u)&&/TRANSVERSE|TMERC/.test(u))return {kind:'bng'};
+  if(/MERCATOR[_ ]AUXILIARY[_ ]SPHERE|WEB[_ ]MERCATOR|PSEUDO[-_ ]MERCATOR/.test(u))return {kind:'merc'};
+  if(/^GEOGCS/.test(u)&&!/PROJCS/.test(u)&&/WGS[_ ]?(19)?84/.test(u))return {kind:'wgs84'};
+  return null}
+function shpBounds(sh){let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;for(const f of sh.feats)for(const p of f.parts)for(const c of p){if(c[0]<x0)x0=c[0];if(c[0]>x1)x1=c[0];if(c[1]<y0)y0=c[1];if(c[1]>y1)y1=c[1]}return [x0,y0,x1,y1]}
+/* writer: feats [{parts:[[ [x,y],..],..], attrs:{NAME:'x',ID:1}}], kind 'point'|'line'|'polygon' */
+function shpWrite(kind,feats,fields,wkt){
+  const st=kind==='point'?1:kind==='line'?3:5;let recs=[];let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+  for(const f of feats){for(const p of f.parts)for(const c of p){x0=Math.min(x0,c[0]);x1=Math.max(x1,c[0]);y0=Math.min(y0,c[1]);y1=Math.max(y1,c[1])}}
+  for(const f of feats){let len;let b;
+    if(kind==='point'){b=new DataView(new ArrayBuffer(20));b.setInt32(0,1,true);b.setFloat64(4,f.parts[0][0][0],true);b.setFloat64(12,f.parts[0][0][1],true)}
+    else{const pts=[].concat(...f.parts),np=f.parts.length,n=pts.length;b=new DataView(new ArrayBuffer(44+4*np+16*n));b.setInt32(0,st,true);
+      let bx0=Infinity,by0=Infinity,bx1=-Infinity,by1=-Infinity;for(const c of pts){bx0=Math.min(bx0,c[0]);bx1=Math.max(bx1,c[0]);by0=Math.min(by0,c[1]);by1=Math.max(by1,c[1])}
+      b.setFloat64(4,bx0,true);b.setFloat64(12,by0,true);b.setFloat64(20,bx1,true);b.setFloat64(28,by1,true);b.setInt32(36,np,true);b.setInt32(40,n,true);let k=0,q=44;for(const p of f.parts){b.setInt32(q,k,true);q+=4;k+=p.length}for(const c of pts){b.setFloat64(q,c[0],true);b.setFloat64(q+8,c[1],true);q+=16}}
+    recs.push(b)}
+  const tot=100+recs.reduce((a,b)=>a+8+b.byteLength,0);const shp=new DataView(new ArrayBuffer(tot)),shx=new DataView(new ArrayBuffer(100+8*recs.length));
+  for(const h of [shp,shx]){h.setInt32(0,9994,false);h.setInt32(24,(h===shp?tot:100+8*recs.length)/2,false);h.setInt32(28,1000,true);h.setInt32(32,st,true);h.setFloat64(36,x0,true);h.setFloat64(44,y0,true);h.setFloat64(52,x1,true);h.setFloat64(60,y1,true)}
+  let o=100;recs.forEach((b,i)=>{shx.setInt32(100+8*i,o/2,false);shx.setInt32(104+8*i,b.byteLength/2,false);shp.setInt32(o,i+1,false);shp.setInt32(o+4,b.byteLength/2,false);new Uint8Array(shp.buffer,o+8,b.byteLength).set(new Uint8Array(b.buffer));o+=8+b.byteLength});
+  // dbf
+  const hl=33+32*fields.length,rl=1+fields.reduce((a,f)=>a+f.len,0),d=new DataView(new ArrayBuffer(hl+rl*feats.length+1));d.setUint8(0,3);d.setUint32(4,feats.length,true);d.setUint16(8,hl,true);d.setUint16(10,rl,true);
+  fields.forEach((f,i)=>{const p=32+32*i;for(let k=0;k<Math.min(10,f.name.length);k++)d.setUint8(p+k,f.name.charCodeAt(k));d.setUint8(p+11,f.type.charCodeAt(0));d.setUint8(p+16,f.len);d.setUint8(p+17,f.dec||0)});d.setUint8(hl-1,0x0D);
+  feats.forEach((f,r)=>{let p=hl+r*rl;d.setUint8(p++,0x20);for(const fl of fields){let v=f.attrs[fl.name];let s=v==null?'':String(v);if(fl.type==='N')s=s.padStart(fl.len,' ');else s=s.padEnd(fl.len,' ');for(let k=0;k<fl.len;k++)d.setUint8(p+k,k<s.length?s.charCodeAt(k)&255:0x20);p+=fl.len}});
+  d.setUint8(d.byteLength-1,0x1A);
+  return {shp:shp.buffer,shx:shx.buffer,dbf:d.buffer,prj:wkt||''}}
 
 const PROJ={name:'Untitled project',crs:{kind:'utm',zone:36,south:false},datasets:[],active:null,nid:1};
 const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -1656,15 +1714,15 @@ function projRender(){
   const L=$('projList');if(!L)return;L.innerHTML='';
   if(!PROJ.datasets.length){L.innerHTML='<div class="hint">No datasets yet. Open a SEG-Y file or the demo cube; every file you open is added here.</div>'}
   for(const d of PROJ.datasets){const r=document.createElement('div');r.className='item'+(d.id===PROJ.active?' sel':'');
-    const isW=d.type==='well';const tag=isW?'Well':(d.type==='seismic3d'?'3D':'2D');
+    const isW=d.type==='well'||d.type==='shape';const tag=d.type==='well'?'Well':(d.type==='shape'?'Shp':(d.type==='seismic3d'?'3D':'2D'));
     r.innerHTML='<small style="min-width:28px;font-weight:700">'+tag+'</small>';
     const nm=document.createElement('input');nm.type='text';nm.value=d.name;nm.title='Dataset name (editable)';nm.setAttribute('aria-label','Dataset name');nm.onchange=()=>{d.name=nm.value||d.name};r.append(nm);
-    const sh=document.createElement('button');sh.textContent=isW?'Open':(d.id===PROJ.active?'Active':'Show');sh.disabled=!isW&&d.id===PROJ.active;sh.onclick=()=>projActivate(d.id);r.append(sh);
+    const sh=document.createElement('button');sh.textContent=isW?(d.type==='shape'?'Map':'Open'):(d.id===PROJ.active?'Active':'Show');sh.disabled=!isW&&d.id===PROJ.active;sh.onclick=()=>projActivate(d.id);r.append(sh);
     const rm=document.createElement('button');rm.textContent='✕';rm.title='Remove dataset from project';rm.setAttribute('aria-label','Remove '+d.name);rm.onclick=()=>projRemove(d.id);r.append(rm);
     const sm=document.createElement('small');sm.textContent=isW?d.dims:(d.dims+' · '+d.ns+' smp · '+d.dt+' ms');sm.style.flexBasis='100%';r.append(sm);
     L.append(r)}
   $('projName').value=PROJ.name;crsPicker($('projCrsHost'),()=>PROJ.crs,v=>{PROJ.crs=v},null);const ad=PROJ.datasets.find(x=>x.id===PROJ.active);$('dsCrsHost').innerHTML='';if(ad)crsPicker($('dsCrsHost'),()=>ad.crs,v=>{ad.crs=v},'Same as project');else $('dsCrsHost').textContent='(no dataset)'}
-async function projActivate(id){const d=PROJ.datasets.find(x=>x.id===id);if(!d)return;if(d.type==='well'){wellShow(id);return}projStash();await loadFile(d.file)}
+async function projActivate(id){const d=PROJ.datasets.find(x=>x.id===id);if(!d)return;if(d.type==='well'){wellShow(id);return}if(d.type==='shape'){projMapShow();return}projStash();await loadFile(d.file)}
 async function projRemove(id){const i=PROJ.datasets.findIndex(x=>x.id===id);if(i<0)return;const was=PROJ.active===id;PROJ.datasets.splice(i,1);
   if(was){PROJ.active=null;if(PROJ.datasets.length){await loadFile(PROJ.datasets[Math.min(i,PROJ.datasets.length-1)].file)}else{S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw()}}
   projRender()}
@@ -1674,7 +1732,8 @@ async function projBuild(){projStash();
   const ents=[];
   for(const d of PROJ.datasets){const path='data/'+d.id+'_'+projSafe(d.file.name);
     man.datasets.push({id:d.id,type:d.type,name:d.name,file:path,origName:d.file.name,size:d.file.size,dims:d.dims,ns:d.ns,dt:d.dt,state:d.state,crs:d.crs||null});
-    ents.push({name:path,blob:d.file})}
+    ents.push({name:path,blob:d.file});
+    if(d.type==='shape'){const me=man.datasets[man.datasets.length-1];me.extra={};for(const k of ['dbf','prj']){if(d.extra&&d.extra[k]){const p2='data/'+d.id+'_'+projSafe(d.extra[k].name);me.extra[k]=p2;ents.push({name:p2,blob:d.extra[k]})}}}}
   ents.unshift({name:'project.json',blob:new Blob([JSON.stringify(man,null,1)],{type:'application/json'})});
   return {blob:await zipBuild(ents),man}}
 async function projLoadBlob(blob){
@@ -1685,9 +1744,11 @@ async function projLoadBlob(blob){
   PROJ.datasets=[];PROJ.active=null;PROJ.nid=1;PROJ.name=man.name||'Untitled project';PROJ.crs=(man.crs&&typeof man.crs==='object')?man.crs:{kind:'none'};
   for(const m of man.datasets){const b=z[m.file];if(!b)throw new Error('Missing data file: '+m.file);
     PROJ.datasets.push({id:m.id,type:m.type,name:m.name,file:new File([b],m.origName||m.id+'.sgy'),state:m.state||null,crs:m.crs||null,dims:m.dims,ns:m.ns,dt:m.dt});
+    if(m.type==='shape'){const dd=PROJ.datasets[PROJ.datasets.length-1];dd.extra={dbf:null,prj:null};for(const k of ['dbf','prj'])if(m.extra&&m.extra[k]&&z[m.extra[k]])dd.extra[k]=new File([z[m.extra[k]]],m.extra[k].split('/').pop());
+      dd.sh=shpParse(await b.arrayBuffer());dd.db=dd.extra.dbf?dbfParse(await dd.extra.dbf.arrayBuffer()):null;dd.wkt=dd.extra.prj?await dd.extra.prj.text():'';dd.crs=m.crs||{kind:'none'};dd.dims=shapeInfo(dd)}
     if(m.type==='well'){const dd=PROJ.datasets[PROJ.datasets.length-1];dd.w=parseLAS(await b.text());dd.dims=wellInfoText(dd.w);wellRecompute(dd)}
     PROJ.nid=Math.max(PROJ.nid,+String(m.id).replace(/\D/g,'')+1)}
-  const a=PROJ.datasets.find(x=>x.id===man.active)||PROJ.datasets.find(x=>x.type!=='well');
+  const a=PROJ.datasets.find(x=>x.id===man.active)||PROJ.datasets.find(x=>x.type==='seismic3d'||x.type==='seismic2d');
   S.segy=null;S.items=[];S.sel=-1;
   if(a)await loadFile(a.file);
   projRender();return man}
@@ -1847,7 +1908,97 @@ function tieDraw(cvs,R,tt,syn,sa,T,d,xc){
   g.fillStyle='#9aa7b4';g.font='11px sans-serif';g.fillText(lmin+' ms',cx0,cy0+ch+14);g.textAlign='right';g.fillText(lmax+' ms',cx0+cw,cy0+ch+14);g.textAlign='center';g.fillStyle='#fff';g.fillText('best '+xc.best.lag+' ms, corr '+xc.best.c.toFixed(3),bx,cy0+ch+28);
 }
 
+/* ---------- shapefile layers + project map ---------- */
+const MK=['circle','square','triangle','diamond'],LDASH=[[],[10,4],[3,3],[10,3,2,3]];
+async function projAddShapes(files){
+  const g={};for(const f of files){const m=f.name.match(/^(.*)\.([^.]+)$/);if(!m)continue;const k=m[1].toLowerCase(),e=m[2].toLowerCase();(g[k]=g[k]||{base:m[1]})[e]=f}
+  const out=[];for(const k in g){const q=g[k];if(!q.shp){if(q.dbf||q.prj)status('Skipped "'+q.base+'": no .shp file selected with it');continue}
+    try{const sh=shpParse(await q.shp.arrayBuffer());const db=q.dbf?dbfParse(await q.dbf.arrayBuffer()):null;const wkt=q.prj?await q.prj.text():'';
+      const crs=prjToCrs(wkt)||{kind:'none'};const d={id:'d'+(PROJ.nid++),type:'shape',name:q.base,file:q.shp,extra:{dbf:q.dbf||null,prj:q.prj||null},sh,db,wkt,crs,dims:'',ns:0,dt:0,state:null};
+      d.dims=shapeInfo(d);PROJ.datasets.push(d);out.push(d)}catch(e){console.error(e);status('Cannot read shapefile "'+q.base+'": '+e.message)}}
+  projRender();return out}
+function shapeInfo(d){const t={point:'points',line:'lines',polygon:'polygons'};const k=d.sh.feats.find(f=>f.type!=='null');return d.sh.feats.length+' '+(k?t[k.type]:'features')+(d.db?', '+d.db.fields.length+' attributes':', no .dbf')+(d.crs.kind==='none'?(d.wkt?', CRS in .prj not recognised':', no .prj'):', CRS '+crsLabel(d.crs).split(' (')[0])}
+const MAPV={cx:0,cy:0,s:1,w:0,h:0,vis:{},cache:{},outline:null,pick:null,fitted:false};
+function mapTransform(d){const key=JSON.stringify(d.crs)+'|'+JSON.stringify(PROJ.crs);const c=MAPV.cache[d.id];if(c&&c.key===key)return c.parts;
+  const same=JSON.stringify(d.crs)===JSON.stringify(PROJ.crs);let parts=null;
+  if(d.crs.kind!=='none'&&PROJ.crs.kind!=='none'){parts=d.sh.feats.map(f=>f.parts.map(p=>p.map(c=>same?[c[0],c[1]]:crsConvert(d.crs,PROJ.crs,c[0],c[1]))))}
+  MAPV.cache[d.id]={key,parts};return parts}
+function mapLayers(){const L=[];let i=0;
+  for(const d of PROJ.datasets){if(d.type==='shape'){L.push({d,kind:'shape',i:i++,name:d.name})}else if(d.type==='well'){L.push({d,kind:'well',i:i++,name:d.name})}}
+  return L}
+async function projMapShow(){
+  let ov=document.getElementById('mapOv');if(ov)ov.remove();
+  ov=document.createElement('div');ov.id='mapOv';ov.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:55;background:#14181e;color:#e8edf2;font:13px sans-serif;display:flex';
+  const L=mapLayers();const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  MAPV.outline=null;try{if(S.segy)MAPV.outline=await S.segy.outline()}catch(e){}
+  let side='<div style="width:330px;overflow:auto;padding:10px;border-right:1px solid #333c46;flex:none"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:15px">Project map</b><button id="mClose">Close</button><button id="mFit">Fit</button></div><div style="color:#9aa7b4;margin:6px 0">Project CRS: '+esc(crsLabel(PROJ.crs))+'. Drag to pan, wheel to zoom, click a feature to see its attributes.</div><div id="mLayers"></div><div id="mInfo" style="margin-top:8px;color:#c9d3dc"></div><div id="mPos" style="margin-top:8px;color:#9aa7b4"></div></div>';
+  ov.innerHTML=side+'<div style="flex:1;position:relative;min-width:0"><canvas id="mCv" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div>';
+  document.body.appendChild(ov);
+  const lay=ov.querySelector('#mLayers');
+  const addRow=(html,id)=>{const r=document.createElement('div');r.style.cssText='border:1px solid #333c46;border-radius:6px;padding:6px;margin:6px 0';r.innerHTML=html;lay.append(r);return r};
+  if(MAPV.outline)addRow('<label><input type="checkbox" data-v="seis" '+(MAPV.vis.seis===false?'':'checked')+'> <b>Seismic outline</b> (active dataset, X/Y from trace header bytes 73/77, CRS: dataset CRS)</label><div style="color:#9aa7b4">white solid line, label "SEIS"</div>');
+  else if(S.segy)addRow('<span style="color:#e6b07a">Active seismic: no usable X/Y in trace headers (bytes 73/77 are zero), so no outline.</span>');
+  for(const l of L){const d=l.d;let h='<label><input type="checkbox" data-v="'+d.id+'" '+(MAPV.vis[d.id]===false?'':'checked')+'> <b>'+esc(d.name)+'</b></label> <small style="color:#9aa7b4">'+(l.kind==='shape'?'shapefile':'well')+'</small>';
+    if(l.kind==='shape'){h+='<div style="color:#9aa7b4">'+esc(d.dims)+'</div><div data-crs="'+d.id+'"></div>'}
+    else h+='<div style="color:#9aa7b4">'+(d.w.x==null||d.w.y==null?'no X/Y in LAS header':'X '+d.w.x+' Y '+d.w.y+' (read in '+esc(crsLabel(d.crs||PROJ.crs).split(' (')[0])+')')+'</div>';
+    h+='<div style="color:#9aa7b4">symbol: '+(l.kind==='shape'?MK[l.i%4]+' / line '+['solid','dashed','dotted','dash-dot'][l.i%4]:'star + name')+'</div>';addRow(h)}
+  if(!L.length&&!MAPV.outline)addRow('<span style="color:#9aa7b4">No map layers yet. Add a shapefile or a well with X/Y.</span>');
+  ov.querySelectorAll('[data-crs]').forEach(e=>{const d=PROJ.datasets.find(x=>x.id===e.dataset.crs);crsPicker(e,()=>d.crs,v=>{d.crs=v||{kind:'none'};d.dims=shapeInfo(d);projRender();draw2()},null)});
+  ov.querySelectorAll('[data-v]').forEach(e=>e.onchange=()=>{MAPV.vis[e.dataset.v]=e.checked;draw2()});
+  ov.querySelector('#mClose').onclick=()=>ov.remove();
+  const cvs=ov.querySelector('#mCv'),g=cvs.getContext('2d');
+  function bounds(){let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;const add=(x,y)=>{if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y};
+    if(MAPV.outline&&MAPV.vis.seis!==false)for(const p of MAPV.outline)add(p[0],p[1]);
+    for(const l of L){if(MAPV.vis[l.d.id]===false)continue;if(l.kind==='shape'){const P=mapTransform(l.d);if(P)for(const f of P)for(const p of f)for(const c of p)add(c[0],c[1])}else{const w=l.d.w;if(w.x!=null)add(w.x,w.y)}}
+    return isFinite(x0)?[x0,y0,x1,y1]:null}
+  function fit(){const b=bounds();const r=cvs.getBoundingClientRect();MAPV.w=r.width;MAPV.h=r.height;if(!b){MAPV.cx=0;MAPV.cy=0;MAPV.s=1;return}const dx=Math.max(b[2]-b[0],1),dy=Math.max(b[3]-b[1],1);MAPV.s=Math.min((r.width-80)/dx,(r.height-80)/dy);MAPV.cx=(b[0]+b[2])/2;MAPV.cy=(b[1]+b[3])/2}
+  const X=x=>MAPV.w/2+(x-MAPV.cx)*MAPV.s,Y=y=>MAPV.h/2-(y-MAPV.cy)*MAPV.s;
+  function marker(kind,x,y,r){g.beginPath();if(kind==='circle')g.arc(x,y,r,0,7);else if(kind==='square')g.rect(x-r,y-r,2*r,2*r);else if(kind==='triangle'){g.moveTo(x,y-r*1.2);g.lineTo(x+r*1.1,y+r*0.9);g.lineTo(x-r*1.1,y+r*0.9);g.closePath()}else{g.moveTo(x,y-r*1.3);g.lineTo(x+r*1.1,y);g.lineTo(x,y+r*1.3);g.lineTo(x-r*1.1,y);g.closePath()}}
+  function draw2(){const r=cvs.getBoundingClientRect();cvs.width=r.width*devicePixelRatio;cvs.height=r.height*devicePixelRatio;g.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);MAPV.w=r.width;MAPV.h=r.height;
+    g.fillStyle='#10141a';g.fillRect(0,0,r.width,r.height);
+    // grid
+    const span=Math.max(r.width,r.height)/MAPV.s,raw=span/8,mag=Math.pow(10,Math.floor(Math.log10(raw))),st=[1,2,5,10].map(m=>m*mag).find(s=>s>=raw)||raw;g.strokeStyle='#222a33';g.fillStyle='#6f7d8a';g.font='10px sans-serif';g.lineWidth=1;
+    const gx0=MAPV.cx-r.width/2/MAPV.s,gx1=MAPV.cx+r.width/2/MAPV.s,gy0=MAPV.cy-r.height/2/MAPV.s,gy1=MAPV.cy+r.height/2/MAPV.s;
+    for(let x=Math.ceil(gx0/st)*st;x<=gx1;x+=st){g.beginPath();g.moveTo(X(x),0);g.lineTo(X(x),r.height);g.stroke();g.textAlign='left';g.fillText(String(x),X(x)+2,r.height-4)}
+    for(let y=Math.ceil(gy0/st)*st;y<=gy1;y+=st){g.beginPath();g.moveTo(0,Y(y));g.lineTo(r.width,Y(y));g.stroke();g.textAlign='left';g.fillText(String(y),2,Y(y)-2)}
+    if(MAPV.outline&&MAPV.vis.seis!==false){g.strokeStyle='#ffffff';g.lineWidth=2.5;g.setLineDash([]);g.beginPath();MAPV.outline.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[1])):g.moveTo(X(p[0]),Y(p[1])));if(MAPV.outline.length>2)g.closePath();g.stroke();g.fillStyle='#fff';g.font='bold 12px sans-serif';g.textAlign='left';g.fillText('SEIS',X(MAPV.outline[0][0])+6,Y(MAPV.outline[0][1])-6)}
+    for(const l of L){if(MAPV.vis[l.d.id]===false)continue;const col=OKI[(l.i+0)%6],ds=LDASH[l.i%4],mk=MK[l.i%4];
+      if(l.kind==='shape'){const P=mapTransform(l.d);if(!P)continue;g.strokeStyle=col;g.fillStyle=col;g.lineWidth=2;
+        l.d.sh.feats.forEach((f,fi)=>{const parts=P[fi];if(f.type==='point'){for(const p of parts){marker(mk,X(p[0][0]),Y(p[0][1]),5);g.fillStyle=col;g.fill();g.strokeStyle='#fff';g.lineWidth=1;g.setLineDash([]);g.stroke()}}
+          else{g.setLineDash(ds);g.lineWidth=2;g.strokeStyle=col;g.beginPath();for(const p of parts){p.forEach((c,i)=>i?g.lineTo(X(c[0]),Y(c[1])):g.moveTo(X(c[0]),Y(c[1])));if(f.type==='polygon')g.closePath()}g.stroke();if(f.type==='polygon'){g.save();g.globalAlpha=0.14;g.fillStyle=col;g.fill('evenodd');g.restore()}g.setLineDash([])}});
+        if(MAPV.pick&&MAPV.pick.d===l.d){const f=MAPV.pick.fi,parts=P[f];g.strokeStyle='#ffffff';g.lineWidth=4;g.setLineDash([]);g.beginPath();for(const p of parts){p.forEach((c,i)=>i?g.lineTo(X(c[0]),Y(c[1])):g.moveTo(X(c[0]),Y(c[1])));if(l.d.sh.feats[f].type==='polygon')g.closePath()}if(l.d.sh.feats[f].type==='point'){const c=parts[0][0];marker('circle',X(c[0]),Y(c[1]),9)}g.stroke()}}
+      else{const w=l.d.w;if(w.x==null||w.y==null)continue;const x=X(w.x),y=Y(w.y);g.fillStyle='#fff';g.strokeStyle=col;g.lineWidth=2.5;g.beginPath();for(let k=0;k<10;k++){const a=-Math.PI/2+k*Math.PI/5,rr=k%2?4:9;g.lineTo(x+rr*Math.cos(a),y+rr*Math.sin(a))}g.closePath();g.fill();g.stroke();g.fillStyle='#fff';g.font='bold 12px sans-serif';g.textAlign='left';g.fillText(w.name,x+12,y+4)}}
+    // scale bar
+    const bar=(()=>{let m=Math.pow(10,Math.floor(Math.log10(120/MAPV.s)));for(const k of [1,2,5,10])if(m*k*MAPV.s>=80)return m*k;return m*10})();g.strokeStyle='#fff';g.lineWidth=3;g.setLineDash([]);g.beginPath();g.moveTo(r.width-20-bar*MAPV.s,r.height-30);g.lineTo(r.width-20,r.height-30);g.stroke();g.fillStyle='#fff';g.font='12px sans-serif';g.textAlign='right';g.fillText(bar>=1000?(bar/1000)+' km':bar+' m',r.width-20,r.height-36);
+    // north arrow (map is north-up in a projected CRS; in lon/lat it is plain degrees)
+    g.fillStyle='#fff';g.textAlign='center';g.font='bold 13px sans-serif';g.fillText('N',r.width-34,26);g.beginPath();g.moveTo(r.width-34,32);g.lineTo(r.width-40,50);g.lineTo(r.width-28,50);g.closePath();g.fill();
+    if(PROJ.crs.kind==='wgs84'){g.textAlign='left';g.fillText('degrees: x = lon, y = lat (not equal-area)',10,20)}
+  }
+  window.MAPDRAW=draw2;
+  ov.querySelector('#mFit').onclick=()=>{fit();draw2()};
+  let drag=null;cvs.onmousedown=e=>{drag={x:e.clientX,y:e.clientY,cx:MAPV.cx,cy:MAPV.cy,moved:false}};
+  window.addEventListener('mouseup',()=>{drag=null});
+  cvs.onmousemove=e=>{const r=cvs.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;const x=MAPV.cx+(mx-MAPV.w/2)/MAPV.s,y=MAPV.cy-(my-MAPV.h/2)/MAPV.s;
+    if(drag){const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.abs(dx)+Math.abs(dy)>3)drag.moved=true;MAPV.cx=drag.cx-dx/MAPV.s;MAPV.cy=drag.cy+dy/MAPV.s;draw2()}
+    let t='Project CRS: '+x.toFixed(PROJ.crs.kind==='wgs84'?6:1)+', '+y.toFixed(PROJ.crs.kind==='wgs84'?6:1);try{if(PROJ.crs.kind!=='none'){const ll=crsToWgs(PROJ.crs,x,y);t+='<br>WGS84 lon/lat: '+ll[0].toFixed(6)+', '+ll[1].toFixed(6)}}catch(er){}ov.querySelector('#mPos').innerHTML=t};
+  cvs.onwheel=e=>{e.preventDefault();const r=cvs.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;const x=MAPV.cx+(mx-MAPV.w/2)/MAPV.s,y=MAPV.cy-(my-MAPV.h/2)/MAPV.s;const f=Math.exp(-e.deltaY*0.0015);MAPV.s*=f;MAPV.cx=x-(mx-MAPV.w/2)/MAPV.s;MAPV.cy=y+(my-MAPV.h/2)/MAPV.s;draw2()};
+  cvs.onclick=e=>{if(drag&&drag.moved)return;const r=cvs.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;let best=null;
+    for(const l of L){if(l.kind!=='shape'||MAPV.vis[l.d.id]===false)continue;const P=mapTransform(l.d);if(!P)continue;
+      l.d.sh.feats.forEach((f,fi)=>{let dmin=Infinity;const parts=P[fi];
+        for(const p of parts){for(let i=0;i<p.length;i++){const ax=X(p[i][0]),ay=Y(p[i][1]);dmin=Math.min(dmin,Math.hypot(ax-mx,ay-my));if(i+1<p.length||(f.type==='polygon'&&p.length>2)){const q=p[(i+1)%p.length],bx=X(q[0]),by=Y(q[1]),vx=bx-ax,vy=by-ay,L2=vx*vx+vy*vy,t=L2?Math.max(0,Math.min(1,((mx-ax)*vx+(my-ay)*vy)/L2)):0;dmin=Math.min(dmin,Math.hypot(ax+t*vx-mx,ay+t*vy-my))}}}
+        if(dmin<10&&(!best||dmin<best.dist))best={d:l.d,fi,dist:dmin}})}
+    MAPV.pick=best;const inf=ov.querySelector('#mInfo');
+    if(!best)inf.innerHTML='';else{const row=best.d.db&&best.d.db.rows[best.fi];inf.innerHTML='<b>'+esc(best.d.name)+'</b> feature '+(best.fi+1)+(row?'<table style="border-collapse:collapse;margin-top:4px">'+best.d.db.fields.map(f=>'<tr><td style="padding:1px 8px 1px 0;color:#9aa7b4">'+esc(f.name)+'</td><td>'+esc(row[f.name])+'</td></tr>').join('')+'</table>':'<br>(no .dbf attributes)')}
+    draw2()};
+  window.addEventListener('resize',()=>{if(document.getElementById('mapOv'))draw2()});
+  if(MAPV.vis.seis===undefined)MAPV.vis.seis=true;
+  requestAnimationFrame(()=>{fit();draw2()});
+}
+
 $('projLas').onclick=()=>$('projLasFile').click();
+$('projShp').onclick=()=>$('projShpFile').click();
+$('projShpFile').onchange=async e=>{const fs=[...e.target.files];e.target.value='';const r=await projAddShapes(fs);if(r.length){status('Added '+r.length+' shapefile layer(s)');projMapShow()}};
+$('projMap').onclick=()=>projMapShow();
 $('projLasFile').onchange=async e=>{const fs=[...e.target.files];e.target.value='';for(const f of fs){try{const d=await wellLoadFile(f);status('Well added: '+d.name)}catch(er){console.error(er);status('Cannot read LAS: '+er.message)}}};
 $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(parseLAS(g.text),new File([g.text],'generated_test_well.las'),{genZl:g.zl,tie:{il:130,xl:345,fpeak:15}});wellShow(d.id)};
 
@@ -1961,7 +2112,27 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     await wellTie(wd.id);c.first=window.TIEINFO;
     if(_tok.includes('tieshift')){document.getElementById('tBest').click();await new Promise(r=>setTimeout(r,500));c.afterBest=window.TIEINFO}
     window.TIECHK=c}
-  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'');
+  if(_tok.includes('shptest')){const c={};
+    const wkG='GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
+    const wkU='PROJCS["WGS_1984_UTM_Zone_36N",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["Central_Meridian",33.0],UNIT["Meter",1.0]]';
+    const wkI='PROJCS["Israel_TM_Grid",GEOGCS["GCS_Israel_1993"],PROJECTION["Transverse_Mercator"],UNIT["Meter",1.0]]';
+    const U={kind:'utm',zone:36,south:false},G={kind:'wgs84'},I={kind:'itm'};
+    const faultU=[[700400,3550300],[701200,3550500],[701800,3551300]],leaseU=[[699500,3549500],[702800,3549500],[702800,3551900],[699500,3551900],[699500,3549500]],ptsU=[[701125,3550750],[701500,3551100],[700500,3550900]];
+    const mkF=async(nm,kind,parts,fields,attrs,wkt)=>{const o=shpWrite(kind,parts.map((p,i)=>({parts:p,attrs:attrs[i]})),fields,wkt);return [new File([o.shp],nm+'.shp'),new File([o.dbf],nm+'.dbf'),new File([o.prj],nm+'.prj')]};
+    const F=[{name:'NAME',type:'C',len:24},{name:'ID',type:'N',len:6}];
+    const f1=await mkF('fault_lonlat','line',[[faultU.map(p=>crsConvert(U,G,p[0],p[1]))]],F,[{NAME:'Fault A (generated, lon/lat)',ID:1}],wkG);
+    const f2=await mkF('lease_itm','polygon',[[leaseU.map(p=>crsConvert(U,I,p[0],p[1]))]],F,[{NAME:'Lease block (generated, ITM)',ID:2}],wkI);
+    const f3=await mkF('prospects_utm','point',ptsU.map(p=>[[p]]),F,ptsU.map((p,i)=>({NAME:'Prospect '+'ABC'[i]+' (generated, UTM)',ID:10+i})),wkU);
+    const ds=await projAddShapes([].concat(f1,f2,f3));c.n=ds.length;c.crs=ds.map(d=>d.crs.kind).join(',');c.info=ds.map(d=>d.dims).join(' | ');
+    const lastErr=[];ds.forEach((d,i)=>{const P=mapTransform(d);let e=0;const ref=[faultU,leaseU,ptsU][i];const flat=[].concat(...P.map(f=>[].concat(...f)));flat.forEach((p,k)=>{e=Math.max(e,Math.hypot(p[0]-ref[k][0],p[1]-ref[k][1]))});lastErr.push(e.toExponential(1))});c.maxErrM=lastErr.join(',');
+    const {blob}=await projBuild();PROJ.datasets=[];PROJ.active=null;S.segy=null;S.items=[];await projLoadBlob(blob);c.reload=PROJ.datasets.filter(d=>d.type==='shape').map(d=>d.name+':'+d.sh.feats.length+':'+(d.db?d.db.rows.length:0)+':'+d.crs.kind).join(' | ');
+    await loadFile(makeDemoSegy());$('projLasDemo').click();document.getElementById('wellOv')&&document.getElementById('wellOv').remove();
+    await projMapShow();await new Promise(r=>setTimeout(r,300));c.outline=!!MAPV.outline;
+    // click on the polygon edge region of prospect A to test picking
+    const cvs=document.getElementById('mCv'),r=cvs.getBoundingClientRect();const X=x=>r.left+MAPV.w/2+(x-MAPV.cx)*MAPV.s,Y=y=>r.top+MAPV.h/2-(y-MAPV.cy)*MAPV.s;
+    cvs.onclick({clientX:X(701500)+2,clientY:Y(3551100)+1});c.picked=document.getElementById('mInfo').textContent.slice(0,80);
+    window.SHPCHK=c}
+  document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'')+(window.SHPCHK?' '+JSON.stringify(window.SHPCHK):'');
 })();
 </script>
 </body>
