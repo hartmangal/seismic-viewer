@@ -66,7 +66,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     </div>
     <div class="row"><label id="t_gain"></label><input type="range" id="gain" min="0.3" max="6" step="0.05" value="1.6"></div>
     <div class="row"><label id="t_pal"></label><select id="pal"></select></div>
-    <div class="row"><label>Attribute</label><select id="attr"><option value="amp">Amplitude</option><option value="env">Envelope</option><option value="rms">RMS amplitude</option><option value="sim">Similarity (trace to trace)</option></select></div>
+    <div class="row"><label>Attribute</label><select id="attr"><option value="amp">Amplitude</option><option value="env">Envelope</option><option value="rms">RMS amplitude</option><option value="sim">Similarity (trace to trace)</option><option value="ifr">Instantaneous frequency</option><option value="phs">Instantaneous phase</option><option value="cph">Cosine of phase</option><option value="swt">Sweetness (envelope / sqrt freq)</option><option value="rai">Relative acoustic impedance (integrated trace)</option><option value="edg">Edge detection (envelope gradient)</option></select></div>
     <div class="hint" id="attrInfo"></div>
     <div class="row"><label><input type="checkbox" id="flat"> Flatten on selected horizon</label></div>
   </section>
@@ -337,8 +337,25 @@ function flatInfo(){if(!S.flat||!S.segy||!S.sec)return null;const it=mapHorizon(
   if(!c)return null;const T0=sm/c;for(let x=0;x<nx;x++)if(isNaN(th[x]))th[x]=T0;return {th,T0}}
 function dispData(){const f=flatInfo();if(!f)return S.sec.data;const {nx,data}=S.sec,ns=S.segy.ns;const out=new Float32Array(data.length);
   for(let x=0;x<nx;x++){const sh=f.th[x]-f.T0;for(let t=0;t<ns;t++){const u=t+sh,u0=Math.floor(u),fr=u-u0;const a=u0>=0&&u0<ns?data[x*ns+u0]:0,b=u0+1>=0&&u0+1<ns?data[x*ns+u0+1]:0;out[x*ns+t]=a*(1-fr)+b*fr}}return out}
+const FIXED={sim:1,phs:1,cph:1,ifr:1};
+function hilb(data,nx,ns){const H=[];const Lh=15;for(let k=-Lh;k<=Lh;k++)H.push(k&1?2/(Math.PI*k)*(0.54+0.46*Math.cos(Math.PI*k/(Lh+1))):0);
+  const hh=new Float32Array(nx*ns);for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let h=0;for(let k=-Lh;k<=Lh;k++){const u=t-k;if(u>=0&&u<ns)h+=H[k+Lh]*data[o+u]}hh[o+t]=h}}return hh}
 function computeAttr(kind,data,nx,ns){
   const out=new Float32Array(nx*ns);
+  if(kind==='phs'||kind==='cph'||kind==='ifr'||kind==='swt'||kind==='rai'||kind==='edg'){
+    const hh=hilb(data,nx,ns),dt=S.segy.dt/1000,nyq=1/(2*dt);const env=new Float32Array(nx*ns),ph=new Float32Array(nx*ns);
+    for(let i=0;i<nx*ns;i++){env[i]=Math.hypot(data[i],hh[i]);ph[i]=Math.atan2(hh[i],data[i])}
+    const fr=new Float32Array(nx*ns);
+    for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){const a=t>0?t-1:t,b=t<ns-1?t+1:t;let d=ph[o+b]-ph[o+a];while(d>Math.PI)d-=2*Math.PI;while(d<-Math.PI)d+=2*Math.PI;fr[o+t]=Math.max(0,Math.min(1,Math.abs(d)/((b-a||1)*dt)/(2*Math.PI)/nyq))}
+      // smooth frequency over 7 samples
+      const tmp=fr.slice(o,o+ns);for(let t=0;t<ns;t++){let sm=0,c=0;for(let k=-3;k<=3;k++){const u=t+k;if(u>=0&&u<ns){sm+=tmp[u];c++}}fr[o+t]=sm/c}}
+    if(kind==='phs'){for(let i=0;i<nx*ns;i++)out[i]=(ph[i]+Math.PI)/(2*Math.PI)}
+    else if(kind==='cph'){for(let i=0;i<nx*ns;i++)out[i]=(Math.cos(ph[i])+1)/2}
+    else if(kind==='ifr'){out.set(fr)}
+    else if(kind==='swt'){for(let i=0;i<nx*ns;i++)out[i]=env[i]/Math.sqrt(Math.max(fr[i]*nyq,5))}
+    else if(kind==='rai'){for(let x=0;x<nx;x++){const o=x*ns;let acc=0;for(let t=0;t<ns;t++){acc+=data[o+t];out[o+t]=Math.abs(acc)}}}
+    else if(kind==='edg'){for(let x=0;x<nx;x++){const o=x*ns,x1=Math.max(0,x-1)*ns,x2=Math.min(nx-1,x+1)*ns;for(let t=0;t<ns;t++){const gx=env[x2+t]-env[x1+t],gt=t>0&&t<ns-1?env[o+t+1]-env[o+t-1]:0;out[o+t]=Math.hypot(gx,gt)}}}
+    return out}
   if(kind==='env'){const H=[];const Lh=15;for(let k=-Lh;k<=Lh;k++)H.push(k&1?2/(Math.PI*k)*(0.54+0.46*Math.cos(Math.PI*k/(Lh+1))):0);
     for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let h=0;for(let k=-Lh;k<=Lh;k++){const u=t-k;if(u>=0&&u<ns)h+=H[k+Lh]*data[o+u]}const a=data[o+t];out[o+t]=Math.sqrt(a*a+h*h)}}}
   else if(kind==='rms'){const w=5;for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let sm=0,c=0;for(let k=-w;k<=w;k++){const u=t+k;if(u>=0&&u<ns){sm+=data[o+u]*data[o+u];c++}}out[o+t]=Math.sqrt(sm/c)}}}
@@ -349,10 +366,10 @@ function computeAttr(kind,data,nx,ns){
 function renderImage(){
   if(S.attr&&S.attr!=='amp'&&S.sec){const nx=S.sec.nx,ns=S.segy.ns,data=dispData();const A=computeAttr(S.attr,data,nx,ns);
     let norm=1;if(S.attr!=='sim'){norm=clipOf(A)||1}
-    const c=document.createElement('canvas');c.width=nx;c.height=ns;const g=c.getContext('2d');const im=g.createImageData(nx,ns);const L=PALS.civ;const gain=S.attr==='sim'?1:(+$('gain').value/norm)/1.6;
+    const c=document.createElement('canvas');c.width=nx;c.height=ns;const g=c.getContext('2d');const im=g.createImageData(nx,ns);const L=PALS.civ;const gain=FIXED[S.attr]?1:(+$('gain').value/norm)/1.6;
     for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){let v=A[x*ns+t]*gain;v=v<0?0:v>1?1:v;const q=Math.round(v*255);const o=(t*nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
     g.putImageData(im,0,0);S.img=c;
-    $('attrInfo').textContent={env:'Envelope: instantaneous amplitude, dark = weak, yellow = strong.',rms:'RMS amplitude in an 11-sample window, dark = weak, yellow = strong.',sim:'Similarity: 1 (yellow) = neighbouring traces match, 0 (dark blue) = they differ, e.g. at faults.'}[S.attr];return}
+    $('attrInfo').textContent={env:'Envelope: instantaneous amplitude, dark = weak, yellow = strong.',rms:'RMS amplitude in an 11-sample window, dark = weak, yellow = strong.',ifr:'Instantaneous frequency, 0 Hz (dark) to Nyquist (yellow), smoothed.',phs:'Instantaneous phase, -180 (dark) to +180 degrees (yellow).',cph:'Cosine of phase, -1 (dark) to +1 (yellow). Continuous events.',swt:'Sweetness: envelope divided by the square root of frequency, yellow = high.',rai:'Relative acoustic impedance: absolute running sum of the trace (no low-frequency model), yellow = high.',edg:'Edge detection: gradient of the envelope, yellow = sharp change.',sim:'Similarity: 1 (yellow) = neighbouring traces match, 0 (dark blue) = they differ, e.g. at faults.'}[S.attr];return}
   $('attrInfo').textContent='';
   return renderImageAmp()}
 function renderImageAmp(){
@@ -484,7 +501,7 @@ async function ensureHS(){
   const c=document.createElement('canvas');c.width=s.nXL;c.height=s.nIL;const g=c.getContext('2d');const im=g.createImageData(s.nXL,s.nIL);
   const amp=!S.attr||S.attr==='amp';const L=amp?PALS[S.pal]:PALS.civ;const gain=(+$('gain').value/1.6)/mx;
   for(let i=0;i<vals.length;i++){const o=i*4;if(isNaN(vals[i])){im.data[o+3]=0;continue}
-    let v=vals[i]*(amp?+$('gain').value/mx:(S.attr==='sim'?1:gain));v=amp?(v<-1?-1:v>1?1:v):(v<0?0:v>1?1:v);const q=Math.round(amp?(v+1)*127.5:v*255);
+    let v=vals[i]*(amp?+$('gain').value/mx:(FIXED[S.attr]?1:gain));v=amp?(v<-1?-1:v>1?1:v):(v<0?0:v>1?1:v);const q=Math.round(amp?(v+1)*127.5:v*255);
     im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
   g.putImageData(im,0,0);S.hs={key,img:c,name:it.name};status('Horizon slice ready for '+it.name+' ('+(S.attr||'amp')+').')}
 async function refreshView(){
@@ -542,7 +559,7 @@ async function ensure3D(){
       const sec=await s.section(ty,k);
       if(k!==(ty==='il'?S.ilK:S.xlK))return;
       let img;if(at==='amp')img=imgFromData(sec.nx,s.ns,(x,t2)=>sec.data[x*s.ns+t2],clipOf(sec.data));
-      else{const A=computeAttr(at,sec.data,sec.nx,s.ns);const nrm=at==='sim'?1:(clipOf(A)||1);const c=document.createElement('canvas');c.width=sec.nx;c.height=s.ns;const gg=c.getContext('2d');const im=gg.createImageData(sec.nx,s.ns);const L=PALS.civ;const gn=at==='sim'?1:(g/1.6)/nrm;
+      else{const A=computeAttr(at,sec.data,sec.nx,s.ns);const nrm=FIXED[at]?1:(clipOf(A)||1);const c=document.createElement('canvas');c.width=sec.nx;c.height=s.ns;const gg=c.getContext('2d');const im=gg.createImageData(sec.nx,s.ns);const L=PALS.civ;const gn=FIXED[at]?1:(g/1.6)/nrm;
         for(let y=0;y<s.ns;y++)for(let x=0;x<sec.nx;x++){let v=A[x*s.ns+y]*gn;v=v<0?0:v>1?1:v;const q=Math.round(v*255),o=(y*sec.nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
         gg.putImageData(im,0,0);img=c}
       S.tex[ty]={k,pal:S.pal,gain:g,file:s,at,img};
@@ -973,7 +990,7 @@ setLang('en');setMode('pick');
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
   await loadFile(makeDemoSegy());
   const s=S.segy;
-  for(const a of ['env','rms','sim'])if(h.includes(a)){S.attr=a;$('attr').value=a}
+  for(const a of ['env','rms','sim','ifr','phs','cph','swt','rai','edg'])if(h.includes(a)){S.attr=a;$('attr').value=a}
   if(h.includes('flat')){S.flat=true;$('flat').checked=true}
   if(h.includes('xl')){S.type='xl';S.k=S.xlK=50;await showSection(true)}
   if(h.includes('picks')){
