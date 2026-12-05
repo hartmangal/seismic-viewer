@@ -276,7 +276,7 @@ const S={vmode:'sec',ilK:0,xlK:0,rev:0,slice:null,tex:{},bg:'hor',grid:true,tms:
   items:[],sel:-1,view:{sx:1,sy:1,ox:0,oy:0},img:null,fileKey:'',undo:[],mouse:null,idCtr:1};
 const cv=$('cv'),ctx=cv.getContext('2d');
 $('flat').onchange=e=>{S.flat=e.target.checked;if(S.sec){renderImage();draw()}};
-$('attr').onchange=e=>{S.attr=e.target.value;if(S.sec){renderImage()}if(S.vmode==='map'&&S.bg==='hslice')ensureHS().then(draw);else draw()};
+$('attr').onchange=e=>{S.attr=e.target.value;if(S.sec){renderImage()}if(S.vmode==='map'&&S.bg==='hslice')ensureHS().then(draw);else if(S.vmode==='3d')ensure3D().then(draw);else draw()};
 const ML=58,MT=40;
 
 function status(m){$('status').textContent=m}
@@ -537,10 +537,15 @@ async function ensure3D(){
   const s=S.segy,g=+$('gain').value;
   for(const [ty,k,n] of [['il',S.ilK,s.nXL],['xl',S.xlK,s.nIL]]){
     const t=S.tex[ty];
-    if(!t||t.k!==k||t.pal!==S.pal||t.gain!==g||t.file!==s){
+    const at=S.attr||'amp';
+    if(!t||t.k!==k||t.pal!==S.pal||t.gain!==g||t.file!==s||t.at!==at){
       const sec=await s.section(ty,k);
       if(k!==(ty==='il'?S.ilK:S.xlK))return;
-      S.tex[ty]={k,pal:S.pal,gain:g,file:s,img:imgFromData(sec.nx,s.ns,(x,t2)=>sec.data[x*s.ns+t2],clipOf(sec.data))};
+      let img;if(at==='amp')img=imgFromData(sec.nx,s.ns,(x,t2)=>sec.data[x*s.ns+t2],clipOf(sec.data));
+      else{const A=computeAttr(at,sec.data,sec.nx,s.ns);const nrm=at==='sim'?1:(clipOf(A)||1);const c=document.createElement('canvas');c.width=sec.nx;c.height=s.ns;const gg=c.getContext('2d');const im=gg.createImageData(sec.nx,s.ns);const L=PALS.civ;const gn=at==='sim'?1:(g/1.6)/nrm;
+        for(let y=0;y<s.ns;y++)for(let x=0;x<sec.nx;x++){let v=A[x*s.ns+y]*gn;v=v<0?0:v>1?1:v;const q=Math.round(v*255),o=(y*sec.nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
+        gg.putImageData(im,0,0);img=c}
+      S.tex[ty]={k,pal:S.pal,gain:g,file:s,at,img};
     }
   }
   sliceImg();
@@ -777,7 +782,7 @@ function trackLine(data,nx,ns,x0,t0,pol,jump,jump0,minAmp){
 function seedAt(e){
   const rect=cv.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
   if(x<ML||y<MT)return null;const xi=Math.round((x-S.view.ox)/S.view.sx-0.5),ti=(y-S.view.oy)/S.view.sy;
-  if(xi<0||xi>=S.sec.nx||ti<0||ti>S.segy.ns-1)return null;return {xi,tms:ti*S.segy.dt,idx:xi}}
+  if(xi<0||xi>=S.sec.nx||ti<0||ti>S.segy.ns-1)return null;return {xi,tms:ti*S.segy.dt+fsh(xi),idx:xi}}
 function trkOpts(){return {jump:Math.max(1,+$('trkJump').value||4),minAmp:S.clip*(+$('trkMin').value||0)/100,stride:Math.max(1,+$('trkStrideXL').value||1)}}
 function putPick(it,p){const o=it.points.findIndex(q=>q.il===p.il&&q.xl===p.xl);if(o>=0)it.points[o]=p;else it.points.push(p)}
 function trackSection(xi,tms){
@@ -818,8 +823,9 @@ async function track3D(il0,xl0,tms){
 function mkPoint(e){
   const s=S.segy,rect=cv.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
   if(x<ML||y<MT)return null;
-  const xi=Math.round((x-S.view.ox)/S.view.sx-0.5),ti=(y-S.view.oy)/S.view.sy;
+  const xi=Math.round((x-S.view.ox)/S.view.sx-0.5);let ti=(y-S.view.oy)/S.view.sy;
   if(xi<0||xi>=S.sec.nx||ti<0||ti>s.ns-1)return null;
+  ti+=fsh(xi)/s.dt;
   let tt=ti;if($('snap').checked){const sn=snapExt(xi,ti);if(sn!==null)tt=sn}
   const p={t:Math.round(tt*s.dt*10)/10};
   if(S.type==='il'){p.il=ilNum(S.k);p.xl=xlNum(xi)}else{p.xl=xlNum(S.k);p.il=ilNum(xi)}
