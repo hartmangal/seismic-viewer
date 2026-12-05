@@ -66,6 +66,9 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     </div>
     <div class="row"><label id="t_gain"></label><input type="range" id="gain" min="0.3" max="6" step="0.05" value="1.6"></div>
     <div class="row"><label id="t_pal"></label><select id="pal"></select></div>
+    <div class="hint" id="palNote"></div>
+    <div class="row"><label>Attribute palette</label><select id="apal"></select></div>
+    <div class="hint" id="apalNote"></div>
     <div class="row"><label>Attribute</label><select id="attr"><option value="amp">Amplitude</option><option value="env">Envelope</option><option value="rms">RMS amplitude</option><option value="sim">Similarity (trace to trace)</option><option value="ifr">Instantaneous frequency</option><option value="phs">Instantaneous phase</option><option value="cph">Cosine of phase</option><option value="swt">Sweetness (envelope / sqrt freq)</option><option value="rai">Relative acoustic impedance (integrated trace)</option><option value="spf">Spectral: single frequency (f2)</option><option value="dom">Spectral: dominant frequency (10 to 80 Hz)</option><option value="rgb">Spectral: RGB blend of f1, f2, f3</option><option value="edg">Edge detection (envelope gradient)</option></select></div>
     <div class="hint" id="attrInfo"></div>
     <div class="row"><label>Freq Hz</label>f1<input type="number" id="f1" value="15" style="width:50px">f2<input type="number" id="f2" value="30" style="width:50px">f3<input type="number" id="f3" value="50" style="width:50px"></div>
@@ -153,8 +156,18 @@ function lut(stops){const out=new Uint8ClampedArray(256*3);
 const PALS={
  gray:lut([[0,'#000000'],[0.5,'#808080'],[1,'#ffffff']]),
  civ:lut([[0,'#00204d'],[0.25,'#414d6b'],[0.5,'#7c7b78'],[0.75,'#bcaf6f'],[1,'#ffea46']]),
- div:lut([[0,'#2b5c8a'],[0.5,'#f7f7f7'],[1,'#b35806']])
+ div:lut([[0,'#2b5c8a'],[0.5,'#f7f7f7'],[1,'#b35806']]),
+ viridis:lut([[0,'#440154'],[0.25,'#3b528b'],[0.5,'#21918c'],[0.75,'#5ec962'],[1,'#fde725']]),
+ magma:lut([[0,'#000004'],[0.25,'#51127c'],[0.5,'#b73779'],[0.75,'#fc8961'],[1,'#fcfdbf']]),
+ rwb:lut([[0,'#0000ff'],[0.5,'#ffffff'],[1,'#ff0000']]),
+ seis:lut([[0,'#000000'],[0.2,'#0000cc'],[0.5,'#ffffff'],[0.8,'#cc0000'],[1,'#000000']]),
+ petrel:lut([[0,'#000000'],[0.25,'#2a4d9b'],[0.5,'#ffffff'],[0.75,'#d9741f'],[1,'#7a0000']]),
+ rainbow:lut([[0,'#0000ff'],[0.25,'#00ffff'],[0.5,'#00ff00'],[0.75,'#ffff00'],[1,'#ff0000']]),
+ rg:lut([[0,'#00aa00'],[0.5,'#ffffff'],[1,'#dd0000']])
 };
+const PALINFO={gray:['Grayscale','safe'],civ:['Cividis','safe'],viridis:['Viridis','safe'],magma:['Magma','safe'],div:['Blue-white-orange','safe'],rwb:['Red-white-blue','caution'],seis:['Seismic (black-blue-white-red-black)','caution'],petrel:['Petrel-like (approximation)','caution'],rainbow:['Rainbow / jet','UNSAFE'],rg:['Red-white-green','UNSAFE']};
+const PALTAG={safe:'[colorblind-safe]',caution:'[CAUTION: red/blue or red/orange, check]',UNSAFE:'[UNSAFE for colorblind users]'};
+const PALNOTE={safe:'Safe: lightness changes steadily or the two ends differ in blue versus orange/yellow.',caution:'Caution: depends on red versus blue or red versus orange. Many colorblind users can read it, but verify on your data.',UNSAFE:'UNSAFE: rainbow and red-green scales hide or invent features for colorblind viewers. Use only if you must match a legacy display.'};
 
 /* ---------- SEG-Y ---------- */
 const FMT={1:4,2:4,3:2,5:4,8:1};
@@ -379,7 +392,7 @@ function renderImage(){
     g.putImageData(im,0,0);S.img=c;$('attrInfo').textContent='RGB blend: red = '+fval('f1')+' Hz, green = '+fval('f2')+' Hz, blue = '+fval('f3')+' Hz (magnitude, Morlet wavelet). Colour is not the only cue: use the single frequency (f2) or dominant frequency options for a colorblind-safe view.';return}
   if(S.attr&&S.attr!=='amp'&&S.sec){const nx=S.sec.nx,ns=S.segy.ns,data=dispData();const A=computeAttr(S.attr,data,nx,ns);
     let norm=1;if(S.attr!=='sim'){norm=clipOf(A)||1}
-    const c=document.createElement('canvas');c.width=nx;c.height=ns;const g=c.getContext('2d');const im=g.createImageData(nx,ns);const L=PALS.civ;const gain=FIXED[S.attr]?1:(+$('gain').value/norm)/1.6;
+    const c=document.createElement('canvas');c.width=nx;c.height=ns;const g=c.getContext('2d');const im=g.createImageData(nx,ns);const L=PALS[S.apal||'civ'];const gain=FIXED[S.attr]?1:(+$('gain').value/norm)/1.6;
     for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){let v=A[x*ns+t]*gain;v=v<0?0:v>1?1:v;const q=Math.round(v*255);const o=(t*nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
     g.putImageData(im,0,0);S.img=c;
     $('attrInfo').textContent={env:'Envelope: instantaneous amplitude, dark = weak, yellow = strong.',rms:'RMS amplitude in an 11-sample window, dark = weak, yellow = strong.',spf:'Spectral magnitude at f2 (Hz), Morlet wavelet, yellow = strong at that frequency (tuning/frequency slice).',dom:'Dominant frequency among 10 to 80 Hz (step 10): dark = 10 Hz, yellow = 80 Hz.',ifr:'Instantaneous frequency, 0 Hz (dark) to Nyquist (yellow), smoothed.',phs:'Instantaneous phase, -180 (dark) to +180 degrees (yellow).',cph:'Cosine of phase, -1 (dark) to +1 (yellow). Continuous events.',swt:'Sweetness: envelope divided by the square root of frequency, yellow = high.',rai:'Relative acoustic impedance: absolute running sum of the trace (no low-frequency model), yellow = high.',edg:'Edge detection: gradient of the envelope, yellow = sharp change.',sim:'Similarity: 1 (yellow) = neighbouring traces match, 0 (dark blue) = they differ, e.g. at faults.'}[S.attr];return}
@@ -504,7 +517,7 @@ function setView(m){
 
 async function ensureHS(){
   const it=mapHorizon();const s=S.segy;if(!it){S.hs=null;return}
-  const key=it.id+':'+S.rev+':'+S.attr+':'+$('gain').value+':'+S.pal;if(S.hs&&S.hs.key===key)return;
+  const key=it.id+':'+S.rev+':'+S.attr+':'+$('gain').value+':'+S.pal+':'+S.apal;if(S.hs&&S.hs.key===key)return;
   const gr=gridHorizon(it,s.nXL,s.nIL);if(!gr){S.hs=null;return}
   const vals=new Float32Array(s.nXL*s.nIL).fill(NaN);
   for(let i=0;i<s.nIL;i++){status('Horizon slice: reading inline '+(i+1)+'/'+s.nIL+'...');const sec=await s.section('il',i);
@@ -512,7 +525,7 @@ async function ensureHS(){
     for(let j=0;j<s.nXL;j++){const t=gr.v[i*s.nXL+j];if(isNaN(t))continue;const k=Math.max(0,Math.min(s.ns-1,Math.round(t/s.dt)));vals[i*s.nXL+j]=A[j*s.ns+k]}}
   let mx=0;const tmp=[];for(const v of vals)if(!isNaN(v))tmp.push(Math.abs(v));tmp.sort((a,b)=>a-b);mx=tmp[Math.floor(tmp.length*0.98)]||1;
   const c=document.createElement('canvas');c.width=s.nXL;c.height=s.nIL;const g=c.getContext('2d');const im=g.createImageData(s.nXL,s.nIL);
-  const amp=!S.attr||S.attr==='amp';const L=amp?PALS[S.pal]:PALS.civ;const gain=(+$('gain').value/1.6)/mx;
+  const amp=!S.attr||S.attr==='amp';const L=amp?PALS[S.pal]:PALS[S.apal||'civ'];const gain=(+$('gain').value/1.6)/mx;
   for(let i=0;i<vals.length;i++){const o=i*4;if(isNaN(vals[i])){im.data[o+3]=0;continue}
     let v=vals[i]*(amp?+$('gain').value/mx:(FIXED[S.attr]?1:gain));v=amp?(v<-1?-1:v>1?1:v):(v<0?0:v>1?1:v);const q=Math.round(amp?(v+1)*127.5:v*255);
     im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
@@ -568,14 +581,14 @@ async function ensure3D(){
   for(const [ty,k,n] of [['il',S.ilK,s.nXL],['xl',S.xlK,s.nIL]]){
     const t=S.tex[ty];
     const at=S.attr||'amp';
-    if(!t||t.k!==k||t.pal!==S.pal||t.gain!==g||t.file!==s||t.at!==at){
+    if(!t||t.k!==k||t.pal!==S.pal||t.gain!==g||t.file!==s||t.at!==at||t.ap!==S.apal){
       const sec=await s.section(ty,k);
       if(k!==(ty==='il'?S.ilK:S.xlK))return;
       let img;if(at==='amp')img=imgFromData(sec.nx,s.ns,(x,t2)=>sec.data[x*s.ns+t2],clipOf(sec.data));
-      else{const A=computeAttr(at,sec.data,sec.nx,s.ns);const nrm=FIXED[at]?1:(clipOf(A)||1);const c=document.createElement('canvas');c.width=sec.nx;c.height=s.ns;const gg=c.getContext('2d');const im=gg.createImageData(sec.nx,s.ns);const L=PALS.civ;const gn=FIXED[at]?1:(g/1.6)/nrm;
+      else{const A=computeAttr(at,sec.data,sec.nx,s.ns);const nrm=FIXED[at]?1:(clipOf(A)||1);const c=document.createElement('canvas');c.width=sec.nx;c.height=s.ns;const gg=c.getContext('2d');const im=gg.createImageData(sec.nx,s.ns);const L=PALS[S.apal||'civ'];const gn=FIXED[at]?1:(g/1.6)/nrm;
         for(let y=0;y<s.ns;y++)for(let x=0;x<sec.nx;x++){let v=A[x*s.ns+y]*gn;v=v<0?0:v>1?1:v;const q=Math.round(v*255),o=(y*sec.nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
         gg.putImageData(im,0,0);img=c}
-      S.tex[ty]={k,pal:S.pal,gain:g,file:s,at,img};
+      S.tex[ty]={k,pal:S.pal,gain:g,file:s,at,ap:S.apal,img};
     }
   }
   sliceImg();
@@ -930,7 +943,7 @@ function setLang(l){
   $('t_tool').textContent=T('tool');$('mPick').textContent=T('pick');$('mPan').textContent=T('pan');$('mErase').textContent=T('erase');$('undo').textContent=T('undo');$('fit').textContent=T('fit');
   $('toolHint').textContent=T('toolHint');$('t_interp').textContent=T('interp');$('addH').textContent=T('addH');$('addF').textContent=T('addF');
   const sel=$('pal').value||'gray';$('pal').innerHTML='';
-  for(const [k,n] of [['gray','pal_gray'],['civ','pal_civ'],['div','pal_div']]){const o=document.createElement('option');o.value=k;o.textContent=T(n);$('pal').append(o)}
+  for(const k of Object.keys(PALINFO)){const o=document.createElement('option');o.value=k;o.textContent=PALINFO[k][0]+' '+PALTAG[PALINFO[k][1]];$('pal').append(o)}
   $('pal').value=sel;
   updateInfo();renderItems();resize()}
 function setMode(m){S.mode=m;for(const [id,k] of [['mPick','pick'],['mPan','pan'],['mErase','erase'],['mTrack','track'],['mTrack3','track3']])$(id).classList.toggle('on',m===k);cv.style.cursor=m==='pan'?'grab':m==='erase'?'not-allowed':'crosshair'}
@@ -949,7 +962,9 @@ function setK(k){if(!S.segy)return;const max=(S.type==='il'?S.segy.nIL:S.segy.nX
 $('idx').oninput=e=>setK(+e.target.value);
 $('prev').onclick=()=>setK(S.k-1);$('next').onclick=()=>setK(S.k+1);
 $('gain').oninput=()=>{if(S.sec){renderImage();draw()}};
-$('pal').onchange=e=>{S.pal=e.target.value;if(S.sec){renderImage();draw()}};
+$('pal').onchange=e=>{S.pal=e.target.value;$('palNote').textContent=PALNOTE[PALINFO[S.pal][1]];if(S.sec){renderImage();draw()}};
+$('apal').onchange=e=>{S.apal=e.target.value;$('apalNote').textContent=PALNOTE[PALINFO[S.apal][1]];$('attr').onchange({target:$('attr')})};
+for(const k of Object.keys(PALINFO)){const o=document.createElement('option');o.value=k;o.textContent=PALINFO[k][0]+' '+PALTAG[PALINFO[k][1]];$('apal').append(o)}$('apal').value='civ';S.apal='civ';
 $('mTrack').onclick=()=>setMode('track');$('mTrack3').onclick=()=>setMode('track3');$('mPick').onclick=()=>setMode('pick');$('mPan').onclick=()=>setMode('pan');$('mErase').onclick=()=>setMode('erase');
 $('undo').onclick=undo;$('fit').onclick=()=>{fitView();draw()};
 $('addH').onclick=()=>addItem('horizon');$('addF').onclick=()=>addItem('fault');
@@ -1003,7 +1018,9 @@ setLang('en');setMode('pick');
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
   await loadFile(makeDemoSegy());
   const s=S.segy;
-  for(const a of ['spf','dom','rgb','env','rms','sim','ifr','phs','cph','swt','rai','edg'])if(h.includes(a)){S.attr=a;$('attr').value=a}
+  for(const a of ['spf','dom','rgb','env','rms','sim','ifr','phs','cph','swt','rai','edg'])if(h.replace('#','').split(',').includes(a)){S.attr=a;$('attr').value=a}
+  const pm=h.match(/pal=(\w+)/);if(pm){S.pal=pm[1];$('pal').value=pm[1];$('pal').onchange({target:$('pal')})}
+  const am=h.match(/apal=(\w+)/);if(am){$('apal').value=am[1];$('apal').onchange({target:$('apal')})}
   if(h.includes('flat')){S.flat=true;$('flat').checked=true}
   if(h.includes('xl')){S.type='xl';S.k=S.xlK=50;await showSection(true)}
   if(h.includes('picks')){
