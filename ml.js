@@ -77,11 +77,14 @@ async function runSection(model,sec,nx,ns,cb,tok){
     let v=0;for(let i=0;i<sec.length;i++){const d=sec[i]-m;v+=d*d}v=Math.sqrt(v/sec.length)||1;
     const cp=new Float32Array(sec.length);for(let i=0;i<sec.length;i++)cp[i]=(sec[i]-m)/v;sec=cp}
   const ph=model.patch?model.patch[0]:65,pw=model.patch?model.patch[1]:65;
+  const two=model.input==='amp+mismatch4';
+  const sec2=two?mismatch4(sec,nx,ns):null;
+  if(!_gpuOff){try{const r=await gpuSection(model,sec,sec2,nx,ns,cb,tok);lastEngine='gpu';return r}
+    catch(e){if(e&&e.message==='cancel')throw e;lastGpuErr=e}}
+  lastEngine='cpu';
   const out=new Float32Array(nx*ns);const cnt=new Float32Array(nx*ns);
   const sy=Math.max(1,(ph/2)|0),sx=Math.max(1,(pw/2)|0);
   let done=0;const total=Math.ceil(ns/sy)*Math.ceil(nx/sx);
-  const two=model.input==='amp+mismatch4';
-  const sec2=two?mismatch4(sec,nx,ns):null;
   const patch=new Float32Array((two?2:1)*ph*pw);
   for(let y0=0;y0<ns;y0+=sy)for(let x0=0;x0<nx;x0+=sx){
     if(tok&&tok.cancel)throw new Error('cancel');
@@ -158,4 +161,202 @@ function fitTracker(model,data,nx,ns,picks,opt){
   model.learn=model.learn||{pairs:0,rounds:0};model.learn.pairs+=keep.length/2|0;model.learn.rounds++;
   model.name=model.name.replace(/\s*\(learned \d+\)$/,'')+' (learned '+model.learn.rounds+')';
   return {pairs:keep.length/2|0,rounds:model.learn.rounds}}
-return {parse,run2d,runSection,mismatch4,b64f32,trackLearned,fitTracker,trkPrep}})();
+/* ===== WebGL2 GPU backend: the conv net runs as fragment shaders over a patch atlas
+   (all sliding windows drawn in one pass per layer). The CPU path above stays the
+   reference and the fallback on any GPU problem. Arithmetic is float32 on GPU, so
+   results match the CPU path within a small tolerance, not bit-exactly. ===== */
+let _gl=null,_gpuOk=null,_progs=null,_fbo=null,lastGpuErr=null,lastEngine='cpu',_gpuOff=false;
+const _ACTM={relu:1,leaky:2,sigmoid:3,tanh:4};
+const _VS='#version 300 es\nvoid main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));gl_Position=vec4(p*2.0-1.0,0.0,1.0);}';
+const _FSHEAD='#version 300 es\nprecision highp float;precision highp int;\n';
+const _ACTFN=`vec4 doAct(vec4 a,int m){
+ if(m==1)return max(a,vec4(0.0));
+ if(m==2){vec4 st=step(0.0,a);return a*(0.1+0.9*st);}
+ if(m==3)return 1.0/(1.0+exp(-a));
+ if(m==4)return vec4(1.0)-2.0/(exp(2.0*a)+1.0);
+ return a;}
+`;
+const _MASK='int rem=cout-(cg<<2);if(rem<4){if(rem<=0)acc.r=0.0;if(rem<=1)acc.g=0.0;if(rem<=2)acc.b=0.0;if(rem<=3)acc.a=0.0;}\n';
+const _FS_FIRST=_FSHEAD+`uniform sampler2D inT,wT,bT;
+uniform ivec2 secDim,stride,cell,grid;
+uniform int cin,kh,kw,offY,offX,padY,padX,cout,actM;
+out vec4 o;
+`+_ACTFN+`
+void main(){
+ ivec2 P=ivec2(gl_FragCoord.xy);
+ int plane=cell.y*grid.y;
+ int cg=P.y/plane,ly0=P.y-cg*plane,py=ly0/cell.y,ly=ly0-py*cell.y,px=P.x/cell.x,lx=P.x-px*cell.x;
+ vec4 acc=texelFetch(bT,ivec2(0,cg),0);
+ int wx0=px*stride.x-offX,wy0=py*stride.y-offY;
+ for(int ci=0;ci<cin;ci++)for(int ky=0;ky<kh;ky++)for(int kz=0;kz<kw;kz++){
+  int plx=lx+kz-padX,ply=ly+ky-padY;
+  if(plx>=0&&ply>=0&&plx<cell.x&&ply<cell.y){
+   int gx=clamp(wx0+plx,0,secDim.x-1),gy=clamp(wy0+ply,0,secDim.y-1);
+   acc+=texelFetch(inT,ivec2(gx,gy),0)[ci]*texelFetch(wT,ivec2(kz,(cg*cin+ci)*kh+ky),0);}}
+ acc=doAct(acc,actM);
+`+_MASK+` o=acc;}
+`;
+const _FS_CONV=_FSHEAD+`uniform sampler2D inT,wT,bT;
+uniform ivec2 cell,grid;
+uniform int cin,kh,kw,padY,padX,cout,actM;
+out vec4 o;
+`+_ACTFN+`
+float inA(int ci,int lx,int ly,ivec2 pc,int plane){
+ if(lx<0||ly<0||lx>=cell.x||ly>=cell.y)return 0.0;
+ return texelFetch(inT,ivec2(pc.x+lx,(ci>>2)*plane+pc.y+ly),0)[ci&3];}
+void main(){
+ ivec2 P=ivec2(gl_FragCoord.xy);
+ int plane=cell.y*grid.y;
+ int cg=P.y/plane,ly0=P.y-cg*plane,py=ly0/cell.y,ly=ly0-py*cell.y,px=P.x/cell.x,lx=P.x-px*cell.x;
+ ivec2 pc=ivec2(px*cell.x,py*cell.y);
+ vec4 acc=texelFetch(bT,ivec2(0,cg),0);
+ for(int ci=0;ci<cin;ci++)for(int ky=0;ky<kh;ky++)for(int kz=0;kz<kw;kz++)
+  acc+=inA(ci,lx+kz-padX,ly+ky-padY,pc,plane)*texelFetch(wT,ivec2(kz,(cg*cin+ci)*kh+ky),0);
+ acc=doAct(acc,actM);
+`+_MASK+` o=acc;}
+`;
+const _FS_ACT=_FSHEAD+`uniform sampler2D inT;
+uniform ivec2 cell,grid;
+uniform int cout,actM;
+out vec4 o;
+`+_ACTFN+`
+void main(){
+ ivec2 P=ivec2(gl_FragCoord.xy);
+ vec4 acc=doAct(texelFetch(inT,P,0),actM);
+ int cg=P.y/(cell.y*grid.y);
+`+_MASK+` o=acc;}
+`;
+const _FS_POOL=_FSHEAD+`uniform sampler2D inT;
+uniform ivec2 cellI,cellO,grid;
+uniform int k;
+out vec4 o;
+void main(){
+ ivec2 P=ivec2(gl_FragCoord.xy);
+ int planeO=cellO.y*grid.y,planeI=cellI.y*grid.y;
+ int cg=P.y/planeO,ly0=P.y-cg*planeO,py=ly0/cellO.y,ly=ly0-py*cellO.y,px=P.x/cellO.x,lx=P.x-px*cellO.x;
+ ivec2 base=ivec2(px*cellI.x+lx*k,cg*planeI+py*cellI.y+ly*k);
+ vec4 m=texelFetch(inT,base,0);
+ for(int dy=0;dy<k;dy++)for(int dz=0;dz<k;dz++)if(dy!=0||dz!=0)m=max(m,texelFetch(inT,base+ivec2(dz,dy),0));
+ o=m;}
+`;
+const _FS_UPS=_FSHEAD+`uniform sampler2D inT;
+uniform ivec2 cellI,cellO,grid;
+uniform int k;
+out vec4 o;
+void main(){
+ ivec2 P=ivec2(gl_FragCoord.xy);
+ int planeO=cellO.y*grid.y,planeI=cellI.y*grid.y;
+ int cg=P.y/planeO,ly0=P.y-cg*planeO,py=ly0/cellO.y,ly=ly0-py*cellO.y,px=P.x/cellO.x,lx=P.x-px*cellO.x;
+ o=texelFetch(inT,ivec2(px*cellI.x+lx/k,cg*planeI+py*cellI.y+ly/k),0);}
+`;
+function gpuInfo(){if(_gpuOk===null)try{_gpuInit()}catch(e){_gpuOk={ok:false,reason:String(e&&e.message||e)}}return _gpuOk}
+function _gpuInit(){
+ _gpuOk={ok:false};
+ const cv=document.createElement('canvas');
+ _gl=cv.getContext('webgl2',{antialias:false,depth:false,stencil:false,alpha:false});
+ if(!_gl){_gpuOk.reason='no WebGL2 context';return}
+ if(!_gl.getExtension('EXT_color_buffer_float')){_gpuOk.reason='no float render targets';return}
+ _progs={convFirst:_prog(_FS_FIRST),conv:_prog(_FS_CONV),act:_prog(_FS_ACT),pool:_prog(_FS_POOL),ups:_prog(_FS_UPS)};
+ _gpuOk={ok:true,maxTex:_gl.getParameter(_gl.MAX_TEXTURE_SIZE)}}
+function _prog(fsSrc){const gl=_gl;
+ const mk=(t,src)=>{const sh=gl.createShader(t);gl.shaderSource(sh,src);gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error('shader compile: '+gl.getShaderInfoLog(sh));return sh};
+ const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,_VS));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fsSrc));gl.linkProgram(p);
+ if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error('program link: '+gl.getProgramInfoLog(p));
+ return {p,u:{}}}
+function _U(pr,n){if(!(n in pr.u))pr.u[n]=_gl.getUniformLocation(pr.p,n);return pr.u[n]}
+function _tex(w,h,data){const gl=_gl,t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+ gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,w,h,0,gl.RGBA,gl.FLOAT,data);return t}
+function _drawTo(t,w,h){const gl=_gl;if(!_fbo)_fbo=gl.createFramebuffer();
+ gl.bindFramebuffer(gl.FRAMEBUFFER,_fbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+ if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw new Error('float framebuffer incomplete');
+ gl.viewport(0,0,w,h)}
+function _gpuConv(cur,L,actM){
+ const gl=_gl,pr=cur.first?_progs.convFirst:_progs.conv,kh=L.kh,kw=L.kw,cgN=Math.ceil(L.cout/4);
+ const ow=cur.npX*cur.cell[0],oh=cgN*cur.plane;
+ if(ow>_gpuOk.maxTex||oh>_gpuOk.maxTex)throw new Error('layer atlas '+ow+'x'+oh+' exceeds max texture '+_gpuOk.maxTex);
+ const wd=new Float32Array(kw*cgN*L.cin*kh*4);
+ for(let g=0;g<cgN;g++)for(let ci=0;ci<L.cin;ci++)for(let ky=0;ky<kh;ky++)for(let kz=0;kz<kw;kz++)
+  for(let c=0;c<4;c++){const co=g*4+c;
+   wd[((g*L.cin+ci)*kh+ky)*kw*4+kz*4+c]=co<L.cout?L.w[co*L.cin*kh*kw+ci*kh*kw+ky*kw+kz]:0}
+ const bd=new Float32Array(4*cgN);for(let c=0;c<L.cout;c++)bd[c]=L.b[c];
+ const wt=_tex(kw,cgN*L.cin*kh,wd),bt=_tex(1,cgN,bd),ot=_tex(ow,oh,null);
+ _drawTo(ot,ow,oh);gl.useProgram(pr.p);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,cur.tex);gl.uniform1i(_U(pr,'inT'),0);
+ gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,wt);gl.uniform1i(_U(pr,'wT'),1);
+ gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,bt);gl.uniform1i(_U(pr,'bT'),2);
+ gl.uniform2i(_U(pr,'cell'),cur.cell[0],cur.cell[1]);gl.uniform2i(_U(pr,'grid'),cur.npX,cur.npY);
+ gl.uniform1i(_U(pr,'cin'),L.cin);gl.uniform1i(_U(pr,'kh'),kh);gl.uniform1i(_U(pr,'kw'),kw);
+ gl.uniform1i(_U(pr,'padY'),(kh-1)>>1);gl.uniform1i(_U(pr,'padX'),(kw-1)>>1);
+ gl.uniform1i(_U(pr,'cout'),L.cout);gl.uniform1i(_U(pr,'actM'),actM);
+ if(cur.first){gl.uniform2i(_U(pr,'secDim'),cur.secDim[0],cur.secDim[1]);gl.uniform2i(_U(pr,'stride'),cur.stride[0],cur.stride[1]);
+  gl.uniform1i(_U(pr,'offY'),cur.offY);gl.uniform1i(_U(pr,'offX'),cur.offX)}
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.deleteTexture(wt);gl.deleteTexture(bt);gl.deleteTexture(cur.tex);
+ return {tex:ot,w:ow,h:oh,cell:cur.cell,plane:cur.plane,npX:cur.npX,npY:cur.npY,cin:L.cout,first:false}}
+function _gpuSimple(cur,pr,outCell,mul){const gl=_gl;
+ const cg=Math.ceil(cur.cin/4);
+ const ow=cur.npX*outCell[0],planeO=cur.npY*outCell[1],oh=cg*planeO;
+ if(ow>_gpuOk.maxTex||oh>_gpuOk.maxTex)throw new Error('layer atlas exceeds max texture');
+ const ot=_tex(ow,oh,null);_drawTo(ot,ow,oh);gl.useProgram(pr.p);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,cur.tex);gl.uniform1i(_U(pr,'inT'),0);
+ gl.uniform2i(_U(pr,'cellI'),cur.cell[0],cur.cell[1]);gl.uniform2i(_U(pr,'cellO'),outCell[0],outCell[1]);
+ gl.uniform2i(_U(pr,'grid'),cur.npX,cur.npY);gl.uniform1i(_U(pr,'k'),mul);
+ gl.drawArrays(gl.TRIANGLES,0,3);gl.deleteTexture(cur.tex);
+ return {tex:ot,w:ow,h:oh,cell:outCell,plane:planeO,npX:cur.npX,npY:cur.npY,cin:cur.cin,first:false}}
+async function gpuSection(model,sec,sec2,nx,ns,cb,tok){
+ if(_gpuOff)throw new Error('gpu disabled');
+ if(!gpuInfo().ok)throw new Error('no GPU backend: '+(_gpuOk&&_gpuOk.reason||''));
+ const gl=_gl;
+ const ph=model.patch?model.patch[0]:65,pw=model.patch[1]?model.patch[1]:65;
+ const sy=Math.max(1,(ph/2)|0),sx=Math.max(1,(pw/2)|0);
+ const npY=Math.ceil(ns/sy),npX=Math.ceil(nx/sx);
+ const cin0=sec2?2:1;
+ if(npX*pw>_gpuOk.maxTex||npY*ph>_gpuOk.maxTex)throw new Error('patch atlas too large for GPU textures');
+ const sd=new Float32Array(nx*ns*4);
+ for(let x=0;x<nx;x++)for(let y=0;y<ns;y++){const o=(y*nx+x)*4,i=x*ns+y;sd[o]=sec[i];if(sec2)sd[o+1]=sec2[i]}
+ let cur={tex:_tex(nx,ns,sd),w:npX*pw,h:npY*ph,cell:[pw,ph],plane:npY*ph,npX,npY,cin:cin0,first:true,
+   secDim:[nx,ns],stride:[sx,sy],offY:ph>>1,offX:pw>>1};
+ const layers=model.layers;
+ for(let li=0;li<layers.length;li++){
+  if(tok&&tok.cancel)throw new Error('cancel');
+  const L=layers[li];
+  if(L.op==='conv2d'){
+   if(cur.first&&L.cin!==cin0)throw new Error('first conv cin '+L.cin+' != input channels '+cin0);
+   let actM=0;const N=layers[li+1];if(N&&_ACTM[N.op]){actM=_ACTM[N.op];li++}
+   cur=_gpuConv(cur,L,actM)}
+  else if(_ACTM[L.op]){
+   const cg=Math.ceil(cur.cin/4);const ot=_tex(cur.w,cur.h,null);_drawTo(ot,cur.w,cur.h);
+   const pr=_progs.act;gl.useProgram(pr.p);
+   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,cur.tex);gl.uniform1i(_U(pr,'inT'),0);
+   gl.uniform2i(_U(pr,'cell'),cur.cell[0],cur.cell[1]);gl.uniform2i(_U(pr,'grid'),cur.npX,cur.npY);
+   gl.uniform1i(_U(pr,'cout'),cur.cin);gl.uniform1i(_U(pr,'actM'),_ACTM[L.op]);
+   gl.drawArrays(gl.TRIANGLES,0,3);gl.deleteTexture(cur.tex);cur.tex=ot;cur.h=cg*cur.plane}
+  else if(L.op==='maxpool'){const k=L.k||2,cO=[cur.cell[0]/k|0,cur.cell[1]/k|0];
+   if(cO[0]<1||cO[1]<1)throw new Error('maxpool shrinks a patch cell to zero');cur=_gpuSimple(cur,_progs.pool,cO,k)}
+  else if(L.op==='upsample'){const k=L.k||2;cur=_gpuSimple(cur,_progs.ups,[cur.cell[0]*k,cur.cell[1]*k],k)}
+  else throw new Error('gpu: unsupported layer op '+L.op);
+  if(cb)cb((li+1)/layers.length*0.95);
+  await new Promise(r=>setTimeout(r,0))}
+ if(cur.cin!==1)throw new Error('model must end with 1 channel, got '+cur.cin);
+ if(cur.cell[0]!==pw||cur.cell[1]!==ph)throw new Error('model changed the patch size');
+ _drawTo(cur.tex,cur.w,cur.h);
+ const rb=new Float32Array(cur.w*cur.h*4);
+ gl.readPixels(0,0,cur.w,cur.h,gl.RGBA,gl.FLOAT,rb);
+ gl.deleteTexture(cur.tex);
+ const out=new Float32Array(nx*ns),cnt=new Float32Array(nx*ns);
+ const offY=ph>>1,offX=pw>>1;
+ for(let py=0;py<npY;py++)for(let px=0;px<npX;px++){
+  const bx=px*pw,by=py*ph;
+  for(let ly=0;ly<ph;ly++){const yy=py*sy+ly-offY;if(yy<0||yy>=ns)continue;
+   const ro=((by+ly)*cur.w+bx)*4;
+   for(let lx=0;lx<pw;lx++){const xx=px*sx+lx-offX;if(xx<0||xx>=nx)continue;
+    out[xx*ns+yy]+=rb[ro+lx*4];cnt[xx*ns+yy]++}}}
+ for(let i=0;i<out.length;i++)out[i]/=cnt[i]||1;
+ if(cb)cb(1);
+ return out}
+return {parse,run2d,runSection,mismatch4,b64f32,trackLearned,fitTracker,trkPrep,gpuInfo,
+ get lastEngine(){return lastEngine},get lastGpuError(){return lastGpuErr},
+ set gpuOff(v){_gpuOff=!!v},get gpuOff(){return _gpuOff}}})();
