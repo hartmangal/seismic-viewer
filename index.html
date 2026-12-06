@@ -40,6 +40,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   <h1 id="t_title">Seismic Viewer MVP</h1>
   <button id="bOpen"></button>
   <button id="bDemo"></button>
+  <button id="bDemo2" title="Generated 2D line cut from the synthetic demo cube (real SEG-Y bytes, position only in the CDP header word)">Demo 2D line</button>
   <input type="file" id="file" hidden accept=".sgy,.segy,.SGY,.SEGY,*/*">
   <button id="bSave"></button>
   <button id="bLoad"></button>
@@ -56,7 +57,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div><label class="hint">Project CRS (default: UTM)</label><div id="projCrsHost"></div></div>
     <div><label class="hint">Active dataset CRS</label><div id="dsCrsHost"></div></div>
     <details style="margin-top:6px"><summary>Coordinate converter</summary><div id="cvFromHost"></div><div class="row"><label>X / lon</label><input type="number" step="any" id="cvX" style="width:100px"><label>Y / lat</label><input type="number" step="any" id="cvY" style="width:100px"></div><div id="cvToHost"></div><div class="row"><button id="cvGo">Convert</button></div><div class="hint" id="cvOut">Converts one point between any two systems. Accuracy notes: UTM, Web Mercator and WGS84 match PROJ to about 1e-8 m; ITM and BNG match PROJ to about 2 cm (datum shift by 7-parameter Helmert, so real-world accuracy is the datum model's, roughly 0.5 to 2 m).</div></details>
-    <div class="row"><button id="projSave">Save project</button><button id="projOpen">Open project</button><button id="projNew">New</button><input type="file" id="projFile" hidden accept=".seisproj,.zip"></div>
+    <div class="row"><button id="projSave">Save project</button><button id="projOpen">Open project</button><button id="projNew">New</button><button id="projExport" title="Zip of SEG-Y, LAS, ASCII, ZMAP+ and shapefiles with a README. Not a Petrel project and not tested in Petrel.">Export exchange files</button><input type="file" id="projFile" hidden accept=".seisproj,.zip"></div>
     <div class="row" style="margin-top:6px"><button id="projLas">Add well (LAS)</button><button id="projLasDemo">Add generated test well</button><input type="file" id="projLasFile" hidden multiple accept=".las,.LAS,.txt"></div>
     <div class="row" style="margin-top:6px"><button id="projShp">Add shapefile (.shp + .dbf + .prj)</button><button id="projMap">Project map</button><input type="file" id="projShpFile" hidden multiple accept=".shp,.dbf,.prj,.shx,.cpg"></div>
     <div id="projList" style="margin-top:6px"></div>
@@ -157,7 +158,7 @@ en:{title:'Seismic Viewer MVP',open:'Open SEG-Y…',demo:'Demo cube',save:'Save 
  hor:'Horizon',flt:'Fault',noitem:'Add a horizon or fault first.',noData:'No data loaded.',
  pts:'pts',del:'Delete',stick:'new stick',
  pal_gray:'Grayscale',pal_civ:'Cividis-like (colorblind-safe)',pal_div:'Blue-orange (colorblind-safe)',
- info:(o)=>`${o.n} traces, ${o.ns} samples, ${o.dt} ms, format ${o.fmt}. ${o.is3d?`3D: ${o.nIL} inlines × ${o.nXL} crosslines`:'2D line'}.`,
+ info:(o)=>`${o.n} traces, ${o.ns} samples, ${o.dt} ms, format ${o.fmt}. ${o.is3d?`3D: ${o.nIL} inlines × ${o.nXL} crosslines`:`2D line: ${o.nXL} traces, position from ${o.src2d||'?'}`}.`,
  irregular:'Warning: trace geometry looks irregular or not sorted by inline. Check header bytes.',
  saved:'Picks saved to a file.',autosaved:'Autosaved in this browser.',loaded:'Picks loaded.',
  badfile:'This does not look like a SEG-Y file.',reading:'Reading…',
@@ -223,7 +224,7 @@ class Segy{
       out.push({il:dv.getInt32(o+this.byteIL-1,this.le),xl:dv.getInt32(o+this.byteXL-1,this.le)})}
     return out}
   async xyAt(i){const dv=new DataView(await this.file.slice(3600+i*this.tsize,3600+i*this.tsize+240).arrayBuffer());let sc=dv.getInt16(70,this.le),x=dv.getInt32(72,this.le),y=dv.getInt32(76,this.le);const f=sc>0?sc:(sc<0?1/-sc:1);return [x*f,y*f]}
-  async outline(){const n=this.n;let idx;if(this.is3d){const nx=this.nXL,ni=this.nIL;idx=[0,nx-1,(ni-1)*nx+nx-1,(ni-1)*nx]}else idx=[0,n-1];
+  async outline(){const n=this.n;let idx;if(this.is3d){const nx=this.nXL,ni=this.nIL;idx=[0,nx-1,(ni-1)*nx+nx-1,(ni-1)*nx]}else{if(this.xy){const st=Math.max(1,Math.floor(n/300)),pp=[];for(let i=0;i<n;i+=st)pp.push([this.xy[2*i],this.xy[2*i+1]]);pp.push([this.xy[2*n-2],this.xy[2*n-1]]);if(pp.every(p=>p[0]===0&&p[1]===0))return null;pp.open=true;return pp}idx=[0,n-1]}
     const pts=[];for(const i of idx)pts.push(await this.xyAt(i));if(pts.every(p=>p[0]===0&&p[1]===0))return null;return pts}
   async index(){
     const first=await this.hdrs(0,1);const il0=first[0].il;
@@ -236,7 +237,8 @@ class Segy{
     this.xlStep=xs.length>1?(xs[xs.length-1]-xs[0])/(xs.length-1):1;
     this.regular=true;
     if(this.xlStep===0)this.regular=false;
-    if(k===this.n){this.is3d=false;this.nIL=1;this.il0=il0;this.ilStep=1}
+    if(k===this.n||(k<2&&this.n>1)){await this.index2D();return}
+    if(false){}
     else{
       this.is3d=true;this.nIL=Math.floor(this.n/k);
       const last=(await this.hdrs((this.nIL-1)*k,1))[0];
@@ -248,6 +250,21 @@ class Segy{
     if(!Number.isInteger(this.xlStep))this.regular=false;
     this.cache=new Map();
   }
+  /* 2D line: position along the line from the first usable header word, else trace number. All reads local. */
+  async index2D(){
+    const n=this.n,B=2000;const cand=[[this.byteXL,'crossline bytes '+this.byteXL],[21,'CDP number (bytes 21-24)'],[17,'shotpoint (bytes 17-20)'],[1,'trace sequence in line (bytes 1-4)']];
+    const cols=cand.map(()=>new Int32Array(n));const xy=new Float64Array(2*n);
+    for(let s0=0;s0<n;s0+=B){const c=Math.min(B,n-s0);
+      const buf=await this.file.slice(3600+s0*this.tsize,3600+(s0+c)*this.tsize).arrayBuffer();const dv=new DataView(buf);
+      for(let i=0;i<c;i++){const o=i*this.tsize;for(let q=0;q<cand.length;q++)cols[q][s0+i]=dv.getInt32(o+cand[q][0]-1,this.le);
+        const sc=dv.getInt16(o+70,this.le),f=sc>0?sc:(sc<0?1/-sc:1);xy[2*(s0+i)]=dv.getInt32(o+72,this.le)*f;xy[2*(s0+i)+1]=dv.getInt32(o+76,this.le)*f}}
+    let pick=-1;
+    for(let q=0;q<cand.length&&pick<0;q++){const c=cols[q];if(n<2){pick=q;break}const st=c[1]-c[0];if(st===0)continue;let ok=true;for(let i=1;i<n;i++)if(c[i]-c[i-1]!==st){ok=false;break}if(ok)pick=q}
+    let arr;
+    if(pick>=0){arr=cols[pick];this.xlSrc=cand[pick][1]}
+    else{arr=new Int32Array(n);for(let i=0;i<n;i++)arr[i]=i+1;this.xlSrc='trace number (no usable position header found)'}
+    this.is3d=false;this.nIL=1;this.il0=0;this.ilStep=1;this.nXL=n;this.xl0=arr[0];this.xlStep=n>1?arr[1]-arr[0]:1;this.xlArr=arr;
+    this.il0=0;this.regular=true;this.xy=xy;this.cache=new Map()}
   decode(dv,o,out,oo){
     const ns=this.ns,le=this.le;
     switch(this.fmt){
@@ -312,6 +329,21 @@ function makeDemoSegy(){
   return new File([buf],'demo_synthetic.sgy');
 }
 
+/* generated 2D line: traces cut along a crooked path of the synthetic demo cube. Inline/crossline words are left 0, position only in CDP (bytes 21-24), X/Y in 73/77 */
+async function makeDemo2D(variant){
+  const src=new Uint8Array(await makeDemoSegy().arrayBuffer()),nIL=60,nXL=90,ns=260,tsz=240+ns*4;
+  const way=variant==='b'?[[50,6],[38,30],[20,52],[4,82]]:[[8,4],[20,40],[45,55],[52,86]];
+  const path=[];for(let w=0;w+1<way.length;w++){const a=way[w],b=way[w+1],L=Math.hypot(b[0]-a[0],b[1]-a[1]),m=Math.max(1,Math.round(L/0.8));for(let q=0;q<m;q++)path.push([a[0]+(b[0]-a[0])*q/m,a[1]+(b[1]-a[1])*q/m])}
+  path.push(way[way.length-1]);
+  const n=path.length,out=new Uint8Array(3600+n*tsz);out.set(src.subarray(0,3600));
+  const txt='C 1 GENERATED 2D LINE cut from the synthetic demo cube (not real data).';const hd=new DataView(out.buffer);for(let i=0;i<3200;i++)hd.setUint8(i,i<txt.length?txt.charCodeAt(i):32);
+  const cdp0=variant==='b'?2001:1001;
+  for(let t=0;t<n;t++){const i=Math.max(0,Math.min(nIL-1,Math.round(path[t][0]))),j=Math.max(0,Math.min(nXL-1,Math.round(path[t][1])));
+    const so=3600+(i*nXL+j)*tsz,o=3600+t*tsz;out.set(src.subarray(so,so+tsz),o);
+    hd.setInt32(o+188,0);hd.setInt32(o+192,0);hd.setInt32(o+20,cdp0+t);hd.setInt32(o+0,t+1);
+    hd.setInt16(o+70,1);hd.setInt32(o+72,700000+Math.round(25*path[t][1]));hd.setInt32(o+76,3550000+Math.round(25*path[t][0]))}
+  return new File([out],variant==='b'?'demo_2d_line_B.sgy':'demo_2d_line_A.sgy')}
+
 /* ---------- state ---------- */
 const S={vmode:'sec',ilK:0,xlK:0,rev:0,slice:null,tex:{},bg:'hor',grid:true,tms:0,cam:{az:-0.65,el:0.5,zoom:1,vex:1},mv:{s:1,ox:0,oy:0},show:{il:true,xl:true,ts:true,sf:true},dragging:false,segy:null,type:'il',k:0,sec:null,clip:1,pal:'gray',mode:'pick',
   items:[],sel:-1,view:{sx:1,sy:1,ox:0,oy:0},img:null,fileKey:'',undo:[],mouse:null,idCtr:1};
@@ -323,7 +355,8 @@ const ML=58,MT=40;
 
 function status(m){$('status').textContent=m}
 function ilNum(k){return S.segy.il0+k*S.segy.ilStep}
-function xlNum(k){return S.segy.xl0+k*S.segy.xlStep}
+function is2D(){return !!S.segy&&!S.segy.is3d}
+function xlNum(k){const s=S.segy;return s.xlArr&&k>=0&&k<s.xlArr.length?s.xlArr[k]:s.xl0+k*s.xlStep}
 function lineNumber(){return S.type==='il'?ilNum(S.k):xlNum(S.k)}
 function nxOf(){return S.type==='il'?S.segy.nXL:S.segy.nIL}
 function xNumOf(i){return S.type==='il'?xlNum(i):ilNum(i)}
@@ -353,14 +386,14 @@ async function loadFileCore(file){
 }
 async function loadFile(file){projStash();await loadFileCore(file);if(S.segy&&S.segy.file===file){const had=PROJ.datasets.find(x=>x.file===file);const d=projRegister(file);if(had&&had.state){applyState(had.state);draw()}}}
 function updateInfo(){const s=S.segy;if(!s){$('info').textContent=T('noData');return}
-  $('info').textContent=I18N[lang].info({n:s.n,ns:s.ns,dt:s.dt,fmt:s.fmt,is3d:s.is3d,nIL:s.nIL,nXL:s.nXL})}
+  $('info').textContent=I18N[lang].info({n:s.n,ns:s.ns,dt:s.dt,fmt:s.fmt,is3d:s.is3d,nIL:s.nIL,nXL:s.nXL,src2d:s.xlSrc})}
 function updateControls(){
   const s=S.segy;if(!s)return;
   const max=(S.type==='il'?s.nIL:s.nXL)-1;
   $('idx').max=max;$('idx').value=S.k;
   $('lineNo').textContent=lineNumber();
   $('sIL').classList.toggle('on',S.type==='il');$('sXL').classList.toggle('on',S.type==='xl');
-  $('sXL').disabled=!s.is3d;
+  $('sXL').disabled=!s.is3d;$('mTrack3').disabled=!s.is3d;if(!s.is3d&&S.mode==='track3')setMode('pick');
 }
 async function showSection(fit){
   const s=S.segy;if(!s)return;
@@ -582,7 +615,7 @@ function drawSec(){
   const xs=Math.max(1,Math.round(niceStep((W-ML)/v.sx,8)));ctx.textAlign='center';
   for(let i=0;i<S.sec.nx;i+=xs){const x=px(i);if(x<ML||x>W)continue;ctx.beginPath();ctx.moveTo(x,MT-5);ctx.lineTo(x,MT);ctx.stroke();ctx.fillText(xNumOf(i),x,MT-9)}
   ctx.textAlign='left';ctx.fillStyle='#e8edf2';
-  ctx.fillText((S.type==='il'?T('il')+' '+ilNum(S.k)+'  →  '+T('xl'):T('xl')+' '+xlNum(S.k)+'  →  '+T('il')),ML+6,14);
+  ctx.fillText((!S.segy.is3d?'2D line  →  position ('+(S.segy.xlSrc||'')+')':S.type==='il'?T('il')+' '+ilNum(S.k)+'  →  '+T('xl'):T('xl')+' '+xlNum(S.k)+'  →  '+T('il')),ML+6,14);
   // hover readout
   if(S.mouse){const h=hoverInfo();if(h)status(h)}
 }
@@ -591,6 +624,7 @@ function hoverInfo(){
   const xi=Math.round((m.x-S.view.ox)/S.view.sx-0.5),row=(m.y-S.view.oy)/S.view.sy,ti=rowTi(xi,row);
   if(xi<0||xi>=S.sec.nx||ti<0||ti>=s.ns)return null;
   const a=S.sec.data[xi*s.ns+Math.min(s.ns-1,Math.floor(ti))];
+  if(!s.is3d)return '2D line, position '+xNumOf(xi)+' ('+(s.xlSrc||'')+'), trace '+(xi+1)+', t '+(ti*s.dt).toFixed(0)+' ms, amp '+a.toFixed(1)+(depthOn()?'   depth '+Math.round(row*VEL.dz)+' '+VEL.unit+' = '+(ti*s.dt).toFixed(0)+' ms TWT':'');
   return I18N[lang].hover({axis:S.type==='il'?T('il'):T('xl'),line:lineNumber(),other:S.type==='il'?T('xl'):T('il'),x:xNumOf(xi),t:(ti*s.dt).toFixed(0),a:a.toFixed(1)})+(depthOn()?'   depth '+Math.round(row*VEL.dz)+' '+VEL.unit+' = '+(ti*s.dt).toFixed(0)+' ms TWT':'')
 }
 
@@ -1142,6 +1176,7 @@ function setMode(m){S.mode=m;for(const [id,k] of [['mPick','pick'],['mPan','pan'
 $('bOpen').onclick=()=>$('file').click();
 $('file').onchange=e=>{if(e.target.files[0])loadFile(e.target.files[0])};
 $('bDemo').onclick=()=>loadFile(makeDemoSegy());
+$('bDemo2').onclick=async()=>loadFile(await makeDemo2D('a'));
 $('bReindex').onclick=()=>{if(S.segy)loadFile(S.segy.file)};
 $('bSave').onclick=()=>{download('seismic_picks.json',JSON.stringify(stateObj(),null,1),'application/json');status(T('saved'))};
 $('bLoad').onclick=()=>$('fileJson').click();
@@ -1758,6 +1793,118 @@ $('projOpen').onclick=()=>$('projFile').click();
 $('projFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{status('Opening project…');await projLoadBlob(f);status('Project opened: '+PROJ.name)}catch(er){console.error(er);status('Cannot open project: '+er.message)}};
 $('projNew').onclick=async()=>{PROJ.datasets=[];PROJ.active=null;PROJ.name='Untitled project';PROJ.crs=crsDefault();S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw();projRender();status('New empty project')};
 projRender();
+/* ---------- Export to Petrel-readable exchange formats (generic ASCII, SEG-Y, LAS, shapefile) ----------
+   Not a Petrel project (.pet). Files are written in public, generic formats. Nothing here has been tested inside Petrel. */
+function crsWkt(c){
+  if(!c)return '';const G='GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]]';
+  if(c.kind==='wgs84')return G;
+  if(c.kind==='utm'){const z=Math.max(1,Math.min(60,Math.round(c.zone||36)));return 'PROJCS["WGS_1984_UTM_Zone_'+z+(c.south?'S':'N')+'",'+G+',PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",'+(c.south?'10000000.0':'0.0')+'],PARAMETER["Central_Meridian",'+(-183+6*z)+'.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]'}
+  if(c.kind==='itm')return 'PROJCS["Israel_TM_Grid",GEOGCS["GCS_Israel",DATUM["D_Israel",SPHEROID["GRS_1980",6378137.0,298.257222101]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",219529.584],PARAMETER["False_Northing",626907.39],PARAMETER["Central_Meridian",35.2045169444444],PARAMETER["Scale_Factor",1.0000067],PARAMETER["Latitude_Of_Origin",31.7343936111111],UNIT["Meter",1.0]]';
+  return ''}
+function shxFromShp(buf){const dv=new DataView(buf),recs=[];let o=100;while(o+8<=buf.byteLength){const cl=dv.getInt32(o+4,false);recs.push([o/2,cl]);o+=8+cl*2}
+  const out=new DataView(new ArrayBuffer(100+8*recs.length));for(let i=0;i<100;i++)out.setUint8(i,dv.getUint8(i));out.setInt32(24,(100+8*recs.length)/2,false);
+  recs.forEach((r,i)=>{out.setInt32(100+8*i,r[0],false);out.setInt32(104+8*i,r[1],false)});return out.buffer}
+const fx=(v,d)=>Number(v).toFixed(d==null?2:d);
+async function expSeg(d){if(S.segy&&S.segy.file===d.file)return S.segy;const sg=new Segy(d.file);await sg.init(+$('byteIL').value,+$('byteXL').value);return sg}
+/* X/Y of a pick read from the trace header of its trace (exact, bytes 73/77 with scalar byte 71) */
+async function expXY(sg,pts){
+  const out=new Array(pts.length);const cache=new Map();
+  const idxOf=p=>sg.is3d?Math.round((p.il-sg.il0)/sg.ilStep)*sg.nXL+Math.round((p.xl-sg.xl0)/sg.xlStep):Math.round((p.xl-sg.xl0)/sg.xlStep);
+  for(let i=0;i<pts.length;i+=300){await Promise.all(pts.slice(i,i+300).map(async(p,k)=>{const ix=idxOf(p);if(ix<0||ix>=sg.n){out[i+k]=null;return}
+    if(sg.xy){out[i+k]=[sg.xy[2*ix],sg.xy[2*ix+1]];return}
+    let r=cache.get(ix);if(!r){r=await sg.xyAt(ix);cache.set(ix,r)}out[i+k]=r}))}
+  return out}
+/* simple IDW grid of picks in index space (same idea as the map surface), own copy that takes the dataset */
+function expGridPicks(sg,pts,gx,gy){
+  const m=new Map();for(const p of pts)m.set(p.il+','+p.xl,{a:(p.il-sg.il0)/sg.ilStep,b:(p.xl-sg.xl0)/sg.xlStep,t:p.t});
+  let P=[...m.values()];if(P.length<3)return null;if(P.length>3000){const st=Math.ceil(P.length/3000);P=P.filter((q,i)=>i%st===0)}
+  const maxd=0.3*Math.hypot(sg.nIL,sg.nXL),v=new Float32Array(gx*gy).fill(NaN);
+  for(let j=0;j<gy;j++){const a=gy>1?j/(gy-1)*(sg.nIL-1):0;
+    for(let i=0;i<gx;i++){const b=gx>1?i/(gx-1)*(sg.nXL-1):0;let sw=0,st=0,best=Infinity;
+      for(const q of P){const da=q.a-a,db=q.b-b,d2=da*da+db*db;if(d2<best)best=d2;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t}
+      if(best>maxd*maxd)continue;v[j*gx+i]=st/sw}}
+  return v}
+/* ZMAP+ text from a north-up X/Y grid: values[col][row], rows north to south. Layout as described at surferhelp.goldensoftware.com (ZMAP grid format) */
+function zmapText(name,nr,nc,x0,x1,y0,y1,val,comment){
+  const NUL=1e30,fw=20,L=['! '+comment.join('\n! '),'@'+name+' HEADER, GRID, 5',fw+', '+NUL.toExponential(7).replace('e+','E+')+', , 7, 1',nr+', '+nc+', '+fx(x0,4)+', '+fx(x1,4)+', '+fx(y0,4)+', '+fx(y1,4),'0.0, 0.0, 0.0','@'];
+  let row=[];const flush=()=>{if(row.length){L.push(row.join(''));row=[]}};
+  for(let c=0;c<nc;c++)for(let r=0;r<nr;r++){const v=val(c,r);row.push((isFinite(v)?v:NUL).toPrecision(7).padStart(fw,' '));if(row.length===5)flush()}
+  flush();return L.join('\n')+'\n'}
+async function exportBuild(){
+  projStash();const files=[],R=[];const safe=projSafe;const T8=t=>new Blob([t],{type:'text/plain'});
+  const add=(path,blob)=>files.push({name:path,blob:blob instanceof Blob?blob:new Blob([blob])});
+  const warn=[];let nSeis=0;
+  for(const d of PROJ.datasets){
+    const crs=projEffCrs(d),cl=crsLabel(crs),wkt=crsWkt(crs);
+    if(d.type==='seismic3d'||d.type==='seismic2d'){
+      const sg=await expSeg(d);nSeis++;
+      const sp='seismic/'+safe(d.file.name);add(sp,d.file);
+      R.push({f:sp,fmt:'SEG-Y (original file bytes, unchanged)',crs:'X/Y in trace headers (bytes 73/77, scalar byte 71) are in: '+cl+' (as set in this project; the file itself does not state a CRS)',note:(sg.is3d?'3D, '+sg.nIL+' inlines x '+sg.nXL+' crosslines, inline byte '+sg.byteIL+', crossline byte '+sg.byteXL:'2D line, '+sg.n+' traces, position from '+sg.xlSrc)+', '+sg.ns+' samples, '+sg.dt+' ms',imp:'Import as SEG-Y seismic. In the import dialog check the inline/crossline (or CDP) byte positions and the X/Y bytes match the note.'});
+      const items=(d.state&&d.state.items)||(S.segy&&S.segy.file===d.file?stateObj().items:[]);
+      for(const it of items){if(!it.points||!it.points.length)continue;
+        const nm=safe(d.name)+'__'+safe(it.name),pts=it.points,xy=await expXY(sg,pts);const have=xy.filter(q=>q&&(q[0]!==0||q[1]!==0)).length;
+        if(!have){warn.push(it.name+' ('+d.name+'): trace headers have no X/Y (bytes 73/77 are zero), so only inline/crossline/time were written');
+          add('picks/'+nm+'_ilxl_twt.txt',T8(pts.map(p=>[p.il,p.xl,fx(p.t,1)].join(' ')).join('\n')+'\n'));
+          R.push({f:'picks/'+nm+'_ilxl_twt.txt',fmt:'ASCII, space separated, no header: INLINE CROSSLINE TWT_ms',crs:'no X/Y available',note:it.kind+' picks, '+pts.length+' points',imp:'No coordinates: cannot be placed on a map without X/Y. Needs the seismic geometry to be applied in the target software.'});continue}
+        const rows=[];pts.forEach((p,i)=>{if(xy[i]&&(xy[i][0]!==0||xy[i][1]!==0))rows.push({x:xy[i][0],y:xy[i][1],t:p.t,il:p.il,xl:p.xl,st:p.stick||0})});
+        if(it.kind==='horizon'){const f='horizons/'+nm+'_points.xyz';add(f,T8(rows.map(r=>[fx(r.x),fx(r.y),fx(r.t,1),r.il,r.xl].join(' ')).join('\n')+'\n'));
+          R.push({f,fmt:'ASCII, space separated, no header: X Y TWT_ms INLINE CROSSLINE',crs:cl,note:'horizon picks, '+rows.length+' points. Z is two-way time in ms, written as a positive number (not negated, not converted to depth).',imp:'Import as generic ASCII points (X, Y, Z columns 1 to 3; ignore columns 4 and 5). Set Z to time, ms, and check the sign/direction option in the dialog.'});
+          const fs='shapefiles/'+nm+'_points';const o=shpWrite('point',rows.map(r=>({parts:[[[r.x,r.y]]],attrs:{NAME:it.name.slice(0,30),TWT_MS:fx(r.t,2),INLINE:r.il,XLINE:r.xl}})),[{name:'NAME',type:'C',len:30},{name:'TWT_MS',type:'N',len:12,dec:2},{name:'INLINE',type:'N',len:10},{name:'XLINE',type:'N',len:10}],wkt);
+          add(fs+'.shp',o.shp);add(fs+'.shx',o.shx);add(fs+'.dbf',o.dbf);if(wkt)add(fs+'.prj',wkt);
+          R.push({f:fs+'.shp (+ .shx .dbf'+(wkt?' .prj':'')+')',fmt:'ESRI shapefile, points (X/Y only). TWT in the DBF column TWT_MS, no Z geometry',crs:wkt?cl:'no .prj written: '+cl+' has no WKT here',note:'horizon picks, '+rows.length+' points',imp:'Import as shapefile points. The time value is an attribute, not the point Z.'});
+          if(sg.is3d&&pts.length>=3){
+            try{const nxy=await expXY(sg,[{il:sg.il0,xl:sg.xl0},{il:sg.il0,xl:sg.xl0+sg.xlStep*(sg.nXL-1)},{il:sg.il0+sg.ilStep*(sg.nIL-1),xl:sg.xl0}]);
+              const dA=[(nxy[2][0]-nxy[0][0])/Math.max(1,sg.nIL-1),(nxy[2][1]-nxy[0][1])/Math.max(1,sg.nIL-1)],dB=[(nxy[1][0]-nxy[0][0])/Math.max(1,sg.nXL-1),(nxy[1][1]-nxy[0][1])/Math.max(1,sg.nXL-1)];
+              const det=dA[0]*dB[1]-dA[1]*dB[0];if(!isFinite(det)||Math.abs(det)<1e-9)throw new Error('degenerate X/Y geometry');
+              const gx=Math.min(sg.nXL,220),gy=Math.min(sg.nIL,220),V=expGridPicks(sg,pts,gx,gy);if(!V)throw new Error('too few picks');
+              const corners=[[0,0],[0,sg.nXL-1],[sg.nIL-1,0],[sg.nIL-1,sg.nXL-1]].map(c=>[nxy[0][0]+c[0]*dA[0]+c[1]*dB[0],nxy[0][1]+c[0]*dA[1]+c[1]*dB[1]]);
+              const xmin=Math.min(...corners.map(c=>c[0])),xmax=Math.max(...corners.map(c=>c[0])),ymin=Math.min(...corners.map(c=>c[1])),ymax=Math.max(...corners.map(c=>c[1]));
+              const cell=Math.min(Math.hypot(...dA),Math.hypot(...dB));const nc=Math.max(2,Math.min(600,Math.ceil((xmax-xmin)/cell)+1)),nr=Math.max(2,Math.min(600,Math.ceil((ymax-ymin)/cell)+1));
+              const cx=(xmax-xmin)/(nc-1),cy=(ymax-ymin)/(nr-1);
+              const val=(c,r)=>{const x=xmin+c*cx,y=ymax-r*cy,ex=x-nxy[0][0],ey=y-nxy[0][1];const a=(ex*dB[1]-ey*dB[0])/det,b=(dA[0]*ey-dA[1]*ex)/det;if(a<-0.5||b<-0.5||a>sg.nIL-0.5||b>sg.nXL-0.5)return NaN;
+                const ga=Math.max(0,Math.min(gy-1,gy>1?a/(sg.nIL-1)*(gy-1):0)),gb=Math.max(0,Math.min(gx-1,gx>1?b/(sg.nXL-1)*(gx-1):0));const j0=Math.floor(ga),i0=Math.floor(gb),j1=Math.min(gy-1,j0+1),i1=Math.min(gx-1,i0+1),fa=ga-j0,fb=gb-i0;
+                const q=[V[j0*gx+i0],V[j0*gx+i1],V[j1*gx+i0],V[j1*gx+i1]];if(q.every(isFinite))return q[0]*(1-fa)*(1-fb)+q[1]*(1-fa)*fb+q[2]*fa*(1-fb)+q[3]*fa*fb;return V[Math.round(ga)*gx+Math.round(gb)]};
+              const gf='grids/'+nm+'_twt.zmap';add(gf,T8(zmapText(safe(it.name).slice(0,20),nr,nc,xmin,xmax,ymin,ymax,val,['Seismic Viewer export. Horizon "'+it.name+'" from '+d.name,'Z = two-way time, ms (positive). Grid made from picks by inverse-distance weighting, only within 30% of the cube diagonal of a pick. Null = 1.0E+30','CRS of X/Y: '+cl,'Not tested in Petrel'])));
+              R.push({f:gf,fmt:'ZMAP+ ASCII grid (5 values per line, 20-char fields, null 1.0E+30), north-up, '+nr+' rows x '+nc+' columns, cell about '+fx(cx,1)+' x '+fx(cy,1)+' m',crs:cl,note:'interpolated surface of time in ms (inverse-distance weighting of the picks). The picks file is the primary data; this grid is an interpolation.',imp:'Import as ZMAP+ surface. Check extent and Z units after import.'});
+            }catch(e){warn.push('No ZMAP grid for '+it.name+' ('+d.name+'): '+e.message)}}
+        }else{
+          const f='faults/'+nm+'_sticks.xyz';add(f,T8(rows.map(r=>[fx(r.x),fx(r.y),fx(r.t,1),r.st].join(' ')).join('\n')+'\n'));
+          R.push({f,fmt:'ASCII, space separated, no header: X Y TWT_ms STICK_ID',crs:cl,note:'fault picks, '+rows.length+' points, grouped by stick id (one stick per line visit while picking). Z = TWT ms positive.',imp:'Import as generic ASCII points, or as fault sticks if the import dialog lets you map a stick/segment ID column to column 4.'});
+          const by=new Map();for(const r of rows){if(!by.has(r.st))by.set(r.st,[]);by.get(r.st).push(r)}
+          const feats=[...by.entries()].filter(e=>e[1].length>1).map(([k,a])=>({parts:[a.slice().sort((p,q)=>p.t-q.t).map(r=>[r.x,r.y])],attrs:{NAME:it.name.slice(0,30),STICK:k,NPTS:a.length}}));
+          if(feats.length){const fs='shapefiles/'+nm+'_sticks';const o=shpWrite('line',feats,[{name:'NAME',type:'C',len:30},{name:'STICK',type:'N',len:8},{name:'NPTS',type:'N',len:8}],wkt);
+            add(fs+'.shp',o.shp);add(fs+'.shx',o.shx);add(fs+'.dbf',o.dbf);if(wkt)add(fs+'.prj',wkt);
+            R.push({f:fs+'.shp (+ .shx .dbf'+(wkt?' .prj':'')+')',fmt:'ESRI shapefile, polylines (map-view trace of each stick, X/Y only, no Z)',crs:wkt?cl:'no .prj written',note:'fault sticks seen from above, '+feats.length+' sticks',imp:'Import as shapefile lines. Depth/time is not in this file.'})}
+        }}
+    }else if(d.type==='well'){
+      const wn=safe(d.name),w=d.w,st=d.state||{};
+      const lf='wells/'+wn+'.las';add(lf,d.file);R.push({f:lf,fmt:'LAS (original file, unchanged)',crs:'header X/Y (if any) CRS not stated in LAS; project CRS is '+crsLabel(PROJ.crs),note:w.nrows+' samples, '+(w.curves.length-1)+' curves, depth unit '+w.depthUnit+(/GENERATED/i.test(w.name)?'. GENERATED TEST WELL, not real data':''),imp:'Import as LAS well logs. Check KB, depth unit and X/Y in the well header after import.'});
+      if(d.dev){const f='wells/'+wn+'_deviation_xyz.txt';const D=d.dev;const kb=w.kb||0;
+        add(f,T8('MD TVD X Y INCL_deg AZIM_deg\n'+D.md.map((m,i)=>[fx(m,2),fx(D.tvd[i],2),fx(D.x[i],2),fx(D.y[i],2),D.inc?fx(D.inc[i],3):'',D.azi?fx(D.azi[i],3):''].join(' ')).join('\n')+'\n'));
+        R.push({f,fmt:'ASCII, space separated, ONE header line: MD TVD X Y INCL_deg AZIM_deg',crs:'X/Y in the same system as the well header X/Y (project CRS '+crsLabel(PROJ.crs)+')',note:D.md.length+' stations, '+(st.devLayout==='mdinclazi'?'computed here by minimum curvature from MD/inclination/azimuth, starting at the header X/Y, TVD measured from KB':'X/Y/TVD as given in the input file')+'. Depth unit '+w.depthUnit+'. Empty INCL/AZIM columns when the input was X/Y/TVD.',imp:'Import as a deviation survey (MD, TVD, X, Y or MD, inclination, azimuth columns, skip 1 header line). TVD here is from KB, not subsea.'});
+        if(st.devText){const f2='wells/'+wn+'_deviation_input.txt';add(f2,T8(st.devText));R.push({f:f2,fmt:'ASCII, the deviation text exactly as loaded into the viewer',crs:'as input',note:'layout chosen in the viewer: '+(st.devLayout==='mdxytvd'?'MD, X, Y, TVD':'MD, inclination, azimuth (deg)'),imp:'Use if you prefer to import the raw survey.'})}}
+      if(d.tops&&d.tops.length){const f='wells/'+wn+'_tops.txt';const D=d.dev;
+        const xyAtMd=md=>D?[lerpAt(D.md,D.x,md),lerpAt(D.md,D.y,md)]:[w.x==null?'':w.x,w.y==null?'':w.y];
+        add(f,T8('WELL TOP MD TVD X Y\n'+d.tops.map(t=>{const q=xyAtMd(t.md);return [JSON.stringify(w.name).replace(/\s/g,'_').replace(/"/g,''),JSON.stringify(t.name).replace(/\s/g,'_').replace(/"/g,''),fx(t.md,2),fx(t.tvd,2),q[0]===''?'':fx(q[0],2),q[1]===''?'':fx(q[1],2)].join(' ')}).join('\n')+'\n'));
+        R.push({f,fmt:'ASCII, space separated, ONE header line: WELL TOP MD TVD X Y (spaces in names replaced by _)',crs:'same as well header X/Y',note:d.tops.length+' tops. TVD as computed by this viewer (equals MD when no deviation survey is loaded). Depth unit '+w.depthUnit+'.',imp:'Import as well tops (generic ASCII), map columns by name, skip 1 header line.'})}
+    }else if(d.type==='shape'){
+      const sn=safe(d.name),base='shapefiles/original/'+sn;add(base+'.shp',d.file);add(base+'.shx',shxFromShp(await d.file.arrayBuffer()));
+      if(d.extra&&d.extra.dbf)add(base+'.dbf',d.extra.dbf);
+      const ws=crsWkt(d.crs&&d.crs.kind!=='none'?d.crs:null);const prjTxt=(d.extra&&d.extra.prj)?await d.extra.prj.text():ws;if(prjTxt)add(base+'.prj',prjTxt);
+      R.push({f:base+'.shp (+ .shx'+(d.extra&&d.extra.dbf?' .dbf':'')+(prjTxt?' .prj':'')+')',fmt:'ESRI shapefile as imported (.shx rebuilt from the .shp)',crs:(d.extra&&d.extra.prj)?'from the original .prj':(ws?crsLabel(d.crs):'unspecified: no .prj'),note:d.dims,imp:'Import as shapefile.'});
+      const rows=[];d.sh.feats.forEach((f,fi)=>{if(f.type!=='line'&&f.type!=='polygon')return;f.parts.forEach((pt,pi)=>pt.forEach(c=>rows.push([fx(c[0]),fx(c[1]),fi+1,pi+1,f.type].join(' '))))});
+      if(rows.length){const f='polygons_lines/'+sn+'_vertices.txt';add(f,T8(rows.join('\n')+'\n'));R.push({f,fmt:'ASCII, space separated, no header: X Y FEATURE_ID PART_ID TYPE',crs:'same as the shapefile (source coordinates, not converted)',note:rows.length+' vertices of lines/polygons',imp:'Import as generic ASCII polygons/lines; use FEATURE_ID/PART_ID to separate them.'})}
+    }}
+  const gen=PROJ.datasets.some(d=>/GENERATED|demo_|test_/i.test(d.name+d.file.name));
+  const T=['EXCHANGE FILES FROM SEISMIC VIEWER','Project: '+PROJ.name,'Project CRS: '+crsLabel(PROJ.crs),'Created: '+new Date().toISOString(),'','IMPORTANT','- This is NOT a Petrel project. No .pet file is created.','- Every file is in a generic public format (SEG-Y, LAS, ZMAP+, plain ASCII, ESRI shapefile).','- None of these files has been tested in Petrel. Import may need dialog settings that depend on your Petrel version: check column mapping, Z units/sign and CRS in the import preview before accepting.','- The CRS of each file is what this project says it is. SEG-Y and LAS files do not carry a CRS themselves. Set the same CRS in Petrel before importing.','- Time values are two-way time in milliseconds, positive numbers. No depth conversion is applied.'];
+  if(gen)T.push('- This project contains GENERATED test data (demo cube, demo 2D lines or the generated test well), not real data.');
+  if(warn.length){T.push('','WARNINGS');for(const m of warn)T.push('- '+m)}
+  T.push('','FILES');
+  for(const r of R){T.push('','* '+r.f,'  Format: '+r.fmt,'  CRS/coords: '+r.crs,'  Content: '+r.note,'  Import: '+r.imp)}
+  T.push('','GENERAL IMPORT STEPS (not tested in Petrel)','1. Create or open a Petrel project and set its CRS to the CRS named above.','2. Seismic: import the .sgy file(s) from seismic/ as SEG-Y. Confirm the header byte positions in the preview.','3. Wells: import the .las file(s), then deviation and tops text files from wells/.','4. Horizons and faults: import the .xyz files from horizons/ and faults/ as ASCII points. Import the .zmap files from grids/ as ZMAP+ surfaces.','5. Shapefiles: import from shapefiles/ and polygons_lines/ as GIS/shapefile or ASCII data.','6. Compare one imported item against the viewer on screen to confirm position and time.');
+  add('README.txt',T8(T.join('\n')+'\n'));
+  return {blob:await zipBuild(files),n:files.length,warn,names:files.map(f=>f.name),readme:T.join('\n')}}
+$('projExport').onclick=async()=>{try{if(!PROJ.datasets.length){status('Nothing to export: the project is empty.');return}status('Building exchange files…');const r=await exportBuild();const a=document.createElement('a');a.href=URL.createObjectURL(r.blob);a.download=projSafe(PROJ.name)+'_exchange_files.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);status('Exported '+r.n+' files (zip, with README). Nothing was uploaded.'+(r.warn.length?' Warnings are listed in the README.':''))}catch(e){console.error(e);status('Export failed: '+e.message)}};
 const CV={from:{kind:'itm'},to:{kind:'wgs84'}};
 function cvPickers(){crsPicker($('cvFromHost'),()=>CV.from,v=>{CV.from=v||{kind:'utm',zone:36}},null);crsPicker($('cvToHost'),()=>CV.to,v=>{CV.to=v||{kind:'wgs84'}},null)}
 $('cvGo').onclick=()=>{try{const o=crsConvert(CV.from,CV.to,+$('cvX').value,+$('cvY').value);$('cvOut').textContent='From '+crsLabel(CV.from)+' to '+crsLabel(CV.to)+': '+o[0].toFixed(CV.to.kind==='wgs84'?7:3)+', '+o[1].toFixed(CV.to.kind==='wgs84'?7:3)}catch(e){$('cvOut').textContent='Error: '+e.message}};
@@ -1930,13 +2077,14 @@ async function projMapShow(){
   let ov=document.getElementById('mapOv');if(ov)ov.remove();
   ov=document.createElement('div');ov.id='mapOv';ov.style.cssText='position:fixed;left:0;top:0;right:0;bottom:0;z-index:55;background:#14181e;color:#e8edf2;font:13px sans-serif;display:flex';
   const L=mapLayers();const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;');
-  MAPV.outline=null;try{if(S.segy)MAPV.outline=await S.segy.outline()}catch(e){}
+  MAPV.outline=null;MAPV.others=[];try{if(S.segy)MAPV.outline=await S.segy.outline()}catch(e){}
+  for(const d of PROJ.datasets){if((d.type!=='seismic2d'&&d.type!=='seismic3d')||(S.segy&&d.file===S.segy.file))continue;try{if(d.outlinePts===undefined){const sg=new Segy(d.file);await sg.init(+$('byteIL').value,+$('byteXL').value);d.outlinePts=await sg.outline()}if(d.outlinePts)MAPV.others.push({name:d.name,pts:d.outlinePts})}catch(e){d.outlinePts=null}}
   let side='<div style="width:330px;overflow:auto;padding:10px;border-right:1px solid #333c46;flex:none"><div style="display:flex;gap:8px;align-items:center"><b style="font-size:15px">Project map</b><button id="mClose">Close</button><button id="mFit">Fit</button></div><div style="color:#9aa7b4;margin:6px 0">Project CRS: '+esc(crsLabel(PROJ.crs))+'. Drag to pan, wheel to zoom, click a feature to see its attributes.</div><div id="mLayers"></div><div id="mInfo" style="margin-top:8px;color:#c9d3dc"></div><div id="mPos" style="margin-top:8px;color:#9aa7b4"></div></div>';
   ov.innerHTML=side+'<div style="flex:1;position:relative;min-width:0"><canvas id="mCv" style="position:absolute;inset:0;width:100%;height:100%"></canvas></div>';
   document.body.appendChild(ov);
   const lay=ov.querySelector('#mLayers');
   const addRow=(html,id)=>{const r=document.createElement('div');r.style.cssText='border:1px solid #333c46;border-radius:6px;padding:6px;margin:6px 0';r.innerHTML=html;lay.append(r);return r};
-  if(MAPV.outline)addRow('<label><input type="checkbox" data-v="seis" '+(MAPV.vis.seis===false?'':'checked')+'> <b>Seismic outline</b> (active dataset, X/Y from trace header bytes 73/77, CRS: dataset CRS)</label><div style="color:#9aa7b4">white solid line, label "SEIS"</div>');
+  if(MAPV.outline)addRow('<label><input type="checkbox" data-v="seis" '+(MAPV.vis.seis===false?'':'checked')+'> <b>Seismic outline</b> (active dataset, X/Y from trace header bytes 73/77, CRS: dataset CRS)</label><div style="color:#9aa7b4">active dataset: white solid line with label. Other seismic datasets in the project: white dashed line with their name (assumed to be in the same CRS as the active one).</div>');
   else if(S.segy)addRow('<span style="color:#e6b07a">Active seismic: no usable X/Y in trace headers (bytes 73/77 are zero), so no outline.</span>');
   for(const l of L){const d=l.d;let h='<label><input type="checkbox" data-v="'+d.id+'" '+(MAPV.vis[d.id]===false?'':'checked')+'> <b>'+esc(d.name)+'</b></label> <small style="color:#9aa7b4">'+(l.kind==='shape'?'shapefile':'well')+'</small>';
     if(l.kind==='shape'){h+='<div style="color:#9aa7b4">'+esc(d.dims)+'</div><div data-crs="'+d.id+'"></div>'}
@@ -1949,6 +2097,7 @@ async function projMapShow(){
   const cvs=ov.querySelector('#mCv'),g=cvs.getContext('2d');
   function bounds(){let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;const add=(x,y)=>{if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y};
     if(MAPV.outline&&MAPV.vis.seis!==false)for(const p of MAPV.outline)add(p[0],p[1]);
+    if(MAPV.vis.seis!==false)for(const o of MAPV.others)for(const p of o.pts)add(p[0],p[1]);
     for(const l of L){if(MAPV.vis[l.d.id]===false)continue;if(l.kind==='shape'){const P=mapTransform(l.d);if(P)for(const f of P)for(const p of f)for(const c of p)add(c[0],c[1])}else{const w=l.d.w;if(w.x!=null)add(w.x,w.y)}}
     return isFinite(x0)?[x0,y0,x1,y1]:null}
   function fit(){const b=bounds();const r=cvs.getBoundingClientRect();MAPV.w=r.width;MAPV.h=r.height;if(!b){MAPV.cx=0;MAPV.cy=0;MAPV.s=1;return}const dx=Math.max(b[2]-b[0],1),dy=Math.max(b[3]-b[1],1);MAPV.s=Math.min((r.width-80)/dx,(r.height-80)/dy);MAPV.cx=(b[0]+b[2])/2;MAPV.cy=(b[1]+b[3])/2}
@@ -1961,7 +2110,8 @@ async function projMapShow(){
     const gx0=MAPV.cx-r.width/2/MAPV.s,gx1=MAPV.cx+r.width/2/MAPV.s,gy0=MAPV.cy-r.height/2/MAPV.s,gy1=MAPV.cy+r.height/2/MAPV.s;
     for(let x=Math.ceil(gx0/st)*st;x<=gx1;x+=st){g.beginPath();g.moveTo(X(x),0);g.lineTo(X(x),r.height);g.stroke();g.textAlign='left';g.fillText(String(x),X(x)+2,r.height-4)}
     for(let y=Math.ceil(gy0/st)*st;y<=gy1;y+=st){g.beginPath();g.moveTo(0,Y(y));g.lineTo(r.width,Y(y));g.stroke();g.textAlign='left';g.fillText(String(y),2,Y(y)-2)}
-    if(MAPV.outline&&MAPV.vis.seis!==false){g.strokeStyle='#ffffff';g.lineWidth=2.5;g.setLineDash([]);g.beginPath();MAPV.outline.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[1])):g.moveTo(X(p[0]),Y(p[1])));if(MAPV.outline.length>2)g.closePath();g.stroke();g.fillStyle='#fff';g.font='bold 12px sans-serif';g.textAlign='left';g.fillText('SEIS',X(MAPV.outline[0][0])+6,Y(MAPV.outline[0][1])-6)}
+    if(MAPV.outline&&MAPV.vis.seis!==false){g.strokeStyle='#ffffff';g.lineWidth=2.5;g.setLineDash([]);g.beginPath();MAPV.outline.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[1])):g.moveTo(X(p[0]),Y(p[1])));if(MAPV.outline.length>2&&!MAPV.outline.open)g.closePath();g.stroke();g.fillStyle='#fff';g.font='bold 12px sans-serif';g.textAlign='left';g.fillText(S.segy&&!S.segy.is3d?'2D: '+((PROJ.datasets.find(x=>x.id===PROJ.active)||{}).name||'line'):'SEIS',X(MAPV.outline[0][0])+6,Y(MAPV.outline[0][1])-6)}
+    if(MAPV.vis.seis!==false)for(const o of MAPV.others){g.strokeStyle='#ffffff';g.lineWidth=2;g.setLineDash([9,5]);g.beginPath();o.pts.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[1])):g.moveTo(X(p[0]),Y(p[1])));if(o.pts.length>2&&!o.pts.open)g.closePath();g.stroke();g.setLineDash([]);g.fillStyle='#fff';g.font='12px sans-serif';g.textAlign='left';g.fillText(o.name,X(o.pts[0][0])+6,Y(o.pts[0][1])-6)}
     for(const l of L){if(MAPV.vis[l.d.id]===false)continue;const col=OKI[(l.i+0)%6],ds=LDASH[l.i%4],mk=MK[l.i%4];
       if(l.kind==='shape'){const P=mapTransform(l.d);if(!P)continue;g.strokeStyle=col;g.fillStyle=col;g.lineWidth=2;
         l.d.sh.feats.forEach((f,fi)=>{const parts=P[fi];if(f.type==='point'){for(const p of parts){marker(mk,X(p[0][0]),Y(p[0][1]),5);g.fillStyle=col;g.fill();g.strokeStyle='#fff';g.lineWidth=1;g.setLineDash([]);g.stroke()}}
@@ -2005,7 +2155,8 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
 
 (async()=>{const h=location.hash;if(!h.includes('demo'))return;
   window.addEventListener('unhandledrejection',e=>{document.title='ERR '+(e.reason&&e.reason.message||e.reason)});
-  await loadFile(makeDemoSegy());
+  const _tk0=h.replace('#','').split(',');
+  await loadFile(_tk0.includes('2d')?await makeDemo2D('a'):makeDemoSegy());
   const s=S.segy;
   for(const a of ['spf','dom','rgb','env','rms','sim','ifr','phs','cph','swt','rai','edg','agc','bp','ssm','med','dip','crv'])if(h.replace('#','').split(',').includes(a)){S.attr=a;$('attr').value=a}
   const pm=h.match(/pal=(\w+)/);if(pm){S.pal=pm[1];$('pal').value=pm[1];$('pal').onchange({target:$('pal')})}
@@ -2119,8 +2270,7 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     const U={kind:'utm',zone:36,south:false},G={kind:'wgs84'},I={kind:'itm'};
     const faultU=[[700400,3550300],[701200,3550500],[701800,3551300]],leaseU=[[699500,3549500],[702800,3549500],[702800,3551900],[699500,3551900],[699500,3549500]],ptsU=[[701125,3550750],[701500,3551100],[700500,3550900]];
     const mkF=async(nm,kind,parts,fields,attrs,wkt)=>{const o=shpWrite(kind,parts.map((p,i)=>({parts:p,attrs:attrs[i]})),fields,wkt);return [new File([o.shp],nm+'.shp'),new File([o.dbf],nm+'.dbf'),new File([o.prj],nm+'.prj')]};
-    const F=[{name:'NAME',type:'C',len:24},{name:'ID',type:'N',len:
-    6}];
+    const F=[{name:'NAME',type:'C',len:24},{name:'ID',type:'N',len:6}];
     const f1=await mkF('fault_lonlat','line',[[faultU.map(p=>crsConvert(U,G,p[0],p[1]))]],F,[{NAME:'Fault A (generated, lon/lat)',ID:1}],wkG);
     const f2=await mkF('lease_itm','polygon',[[leaseU.map(p=>crsConvert(U,I,p[0],p[1]))]],F,[{NAME:'Lease block (generated, ITM)',ID:2}],wkI);
     const f3=await mkF('prospects_utm','point',ptsU.map(p=>[[p]]),F,ptsU.map((p,i)=>({NAME:'Prospect '+'ABC'[i]+' (generated, UTM)',ID:10+i})),wkU);
@@ -2133,6 +2283,31 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     const cvs=document.getElementById('mCv'),r=cvs.getBoundingClientRect();const X=x=>r.left+MAPV.w/2+(x-MAPV.cx)*MAPV.s,Y=y=>r.top+MAPV.h/2-(y-MAPV.cy)*MAPV.s;
     cvs.onclick({clientX:X(701500)+2,clientY:Y(3551100)+1});c.picked=document.getElementById('mInfo').textContent.slice(0,80);
     window.SHPCHK=c}
+  if(_tok.includes('2dtest')){const c={};const fA=S.segy.file,fB=await makeDemo2D('b');await loadFile(fB);c.nAfterB=PROJ.datasets.length;c.xl0B=S.segy.xl0;c.type=PROJ.datasets.map(d=>d.type).join(',');
+    // picks on A: horizon
+    await loadFile(fA);S.sel=0;const t0=S.items.length;const p1={t:300,il:0,xl:1010,stick:0},p2={t:310,il:0,xl:1020,stick:0};addPoint(p1);addPoint(p2);c.picks=S.items[S.sel].points.length;
+    // attribute on 2D
+    S.attr='env';$('attr').value='env';$('attr').onchange({target:$('attr')});c.attrOk=!!S.img;
+    const {blob}=await projBuild();PROJ.datasets=[];PROJ.active=null;S.segy=null;S.items=[];await projLoadBlob(blob);c.reload=PROJ.datasets.map(d=>d.name+':'+d.type).join('|');c.picksAfter=S.items.reduce((a,i)=>a+i.points.length,0);c.active=PROJ.active;
+    c.csv=csv().split('\n').slice(0,3).join(' / ');
+    await projMapShow();await new Promise(r=>setTimeout(r,300));c.outPts=MAPV.outline?MAPV.outline.length:0;c.others=MAPV.others.length;window.D2CHK=c}
+  if(_tok.includes('exporttest')){const c={};
+    addItem('horizon');const hz=S.items[S.items.length-1];for(let i=5;i<55;i+=5)for(let j=5;j<85;j+=8)hz.points.push({il:100+i,xl:300+j,t:Math.round((300+3*i+2*j)*10)/10,stick:0});
+    addItem('fault');const ft=S.items[S.items.length-1];for(let q=0;q<6;q++){ft.points.push({il:120,xl:340+q,t:300+40*q,stick:1});ft.points.push({il:130,xl:345+q,t:310+40*q,stick:2})}
+    $('projLasDemo').click();document.getElementById('wellOv')&&document.getElementById('wellOv').remove();
+    const wd=PROJ.datasets.find(x=>x.type==='well'),st=wd.state;st.devText='MD,INCL,AZIM\n0,0,0\n300,30,0\n600,30,0\n';st.devLayout='mdinclazi';st.topsText=(st.genZl||[]).map((z,i)=>'Generated layer '+(i+1)+', '+z.toFixed(1)).join('\n');st.topsType='md';wellRecompute(wd);
+    const f2=await makeDemo2D('a');await loadFile(f2);S.sel=0;addPoint({t:300,il:0,xl:1010,stick:0});addPoint({t:310,il:0,xl:1020,stick:0});
+    const wk='PROJCS["Israel_TM_Grid",GEOGCS["GCS_Israel"],PROJECTION["Transverse_Mercator"],UNIT["Meter",1.0]]';
+    const o=shpWrite('polygon',[{parts:[[[700100,3550100],[700900,3550100],[700900,3550900],[700100,3550100]]],attrs:{NAME:'Lease generated'}}],[{name:'NAME',type:'C',len:20}],'');
+    await projAddShapes([new File([o.shp],'lease_generated.shp'),new File([o.dbf],'lease_generated.dbf')]);
+    const r=await exportBuild();c.n=r.n;c.warn=r.warn;c.names=r.names;c.zipBytes=r.blob.size;
+    const z=await zipRead(r.blob);const hsh=async b=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].slice(0,8).join('');
+    const orig=PROJ.datasets.filter(d=>d.type.startsWith('seismic'));c.segyIdentical=await Promise.all(orig.map(async d=>(await hsh(await z['seismic/'+projSafe(d.file.name)].arrayBuffer()))===(await hsh(await d.file.arrayBuffer()))));
+    const sp=r.names.find(n=>/horizon_1_points\.shp$/i.test(n)||/Horizon_1_points\.shp$/.test(n));if(sp){const sh=shpParse(await z[sp].arrayBuffer());c.shpFeats=sh.feats.length;c.shxOk=(await z[sp.replace('.shp','.shx')].arrayBuffer()).byteLength===100+8*sh.feats.length}
+    const zm=r.names.find(n=>n.endsWith('.zmap'));if(zm){const t=await z[zm].text();c.zmapHead=t.split('\n').slice(0,9).join(' | ');const L=t.split('\n');const hi=L.indexOf('@',L.indexOf('@')+1===0?0:L.findIndex(l=>l==='@'));const hdr=L[L.findIndex(l=>l.startsWith('@'))+2].split(',').map(Number);c.zmapNrNc=hdr.slice(0,2);const dl=L.slice(L.findIndex(l=>l==='@')+1).filter(x=>x.trim());c.zmapValues=dl.join(' ').trim().split(/\s+/).length;c.zmapExpected=hdr[0]*hdr[1];c.zmapValid=dl.join(' ').trim().split(/\s+/).filter(v=>+v<1e29).length}
+    const xyz=r.names.find(n=>/horizons\/.*points\.xyz$/.test(n)&&/Horizon_1/.test(n)&&/demo_synthetic/.test(n));if(xyz){const t=(await z[xyz].text()).split('\n').filter(Boolean);c.xyzN=t.length;c.xyzFirst=t[0];c.xyzExpected=(700000+25*(5+0*8+0)).toFixed(2)}
+    c.readmeHead=r.readme.slice(0,1400);
+    const rd=new FileReader();window.__b64=await new Promise(res=>{const f=new FileReader();f.onload=()=>res(f.result.split(',')[1]);f.readAsDataURL(r.blob)});window.EXPCHK=c}
   document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'')+(window.SHPCHK?' '+JSON.stringify(window.SHPCHK):'');
 })();
 </script>
