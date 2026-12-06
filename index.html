@@ -811,7 +811,7 @@ function dipField(data,nx,ns){
 /* ===== GPU attributes (WebGL2 fragment shaders via the SVML glKit). Each kind falls back
    to the CPU loop in computeAttr/morletMag on any GPU problem; GATTR.lastEngine records which ran. ===== */
 const GATTR={ok:null,kit:null,progs:null,off:false,lastEngine:'cpu',lastErr:null};
-const GPU_ATTRS=new Set(['env','rms','agc','bp','med','sim','flk','spf','dom','phs','cph','ifr','swt','edg']);
+const GPU_ATTRS=new Set(['env','rms','agc','bp','med','sim','flk','spf','dom','phs','cph','ifr','swt','edg','dip','crv','ssm']);
 const GA_HEAD='#version 300 es\nprecision highp float;precision highp int;\nuniform sampler2D inT;\nuniform ivec2 dim;\n';
 const GA_FIR=GA_HEAD+'uniform sampler2D kT;\nuniform int M,nK,mode;\nout vec4 o;\nvoid main(){\n'
 +' ivec2 P=ivec2(gl_FragCoord.xy);\n'
@@ -881,13 +881,69 @@ const GA_EDG=GA_HEAD+'out vec4 o;\nvoid main(){\n'
 +' float gx=texelFetch(inT,ivec2(x2,t),0).r-texelFetch(inT,ivec2(x1,t),0).r;\n'
 +' float gt=(t>0&&t<dim.y-1)?texelFetch(inT,ivec2(x,t+1),0).r-texelFetch(inT,ivec2(x,t-1),0).r:0.0;\n'
 +' o=vec4(sqrt(gx*gx+gt*gt),0.0,0.0,0.0);}\n';
+const GA_DIPF=GA_HEAD+'out vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);\n'
++' int x=min(P.x,dim.x-2); /* the CPU copies the last trace from the previous one */\n'
++' int t=P.y;\n'
++' float bc=-1.0;int bd=0;\n'
++' for(int d=-3;d<=3;d++){\n'
++'  float ab=0.0,aa=0.0,bb=0.0;\n'
++'  for(int k=-8;k<=8;k++){\n'
++'   int u=t+k,v=u+d;\n'
++'   if(u<0||u>=dim.y||v<0||v>=dim.y)continue;\n'
++'   float a=texelFetch(inT,ivec2(x,u),0).r,b=texelFetch(inT,ivec2(x+1,v),0).r;\n'
++'   ab+=a*b;aa+=a*a;bb+=b*b;}\n'
++'  float den=sqrt(aa*bb),c=den>0.0?ab/den:0.0;\n'
++'  if(c>bc){bc=c;bd=d;}}\n'
++' o=vec4(float(bd),max(0.0,bc),0.0,0.0);}\n';
+const GA_DSM=GA_HEAD+'out vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);int x=P.x,t=P.y;\n'
++' float sw=0.0,sv=0.0;\n'
++' for(int dx=-3;dx<=3;dx++){int x2=x+dx;if(x2<0||x2>=dim.x)continue;\n'
++'  for(int dt=-8;dt<=8;dt+=2){int u=t+dt;if(u<0||u>=dim.y)continue;\n'
++'   vec2 dc=texelFetch(inT,ivec2(x2,u),0).rg;\n'
++'   float w=dc.g*dc.g;sw+=w;sv+=w*dc.r;}}\n'
++' o=vec4(sw>0.0?sv/sw:0.0,0.0,0.0,0.0);}\n';
+const GA_CRV=GA_HEAD+'out vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);int x=P.x;\n'
++' float r=0.0;\n'
++' if(x>0&&x<dim.x-1)r=(texelFetch(inT,ivec2(x+1,P.y),0).r-texelFetch(inT,ivec2(x-1,P.y),0).r)*0.5;\n'
++' o=vec4(r,0.0,0.0,0.0);}\n';
+const GA_SSM=GA_HEAD+'uniform sampler2D inH;\nuniform float lo,hi;\nout vec4 o;\n'
++'float wc(int x,int t,int x2,int u){\n'
++' float ab=0.0,aa=0.0,bb=0.0;\n'
++' for(int k=-6;k<=6;k++){int p=t+k,q=u+k;\n'
++'  if(p<0||p>=dim.y||q<0||q>=dim.y)continue;\n'
++'  float a=texelFetch(inT,ivec2(x,p),0).r,b=texelFetch(inT,ivec2(x2,q),0).r;\n'
++'  ab+=a*b;aa+=a*a;bb+=b*b;}\n'
++' float den=sqrt(aa*bb);return den>0.0?ab/den:0.0;}\n'
++'void main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);int x=P.x,t=P.y;\n'
++' float cv=texelFetch(inT,P,0).r;\n'
++' float dip=texelFetch(inH,P,0).r;\n'
++' float b[7];int n=1;b[0]=cv;\n'
++' for(int dx=-3;dx<=3;dx++){if(dx==0)continue;int x2=x+dx;if(x2<0||x2>=dim.x)continue;\n'
++'  int u0=int(floor(float(t)+dip*float(dx)+0.5)); /* matches Math.round for these integer-valued sums */\n'
++'  float bc=-1.0;int bu=-1;\n'
++'  for(int e=-1;e<=1;e++){int u=u0+e;if(u<0||u>=dim.y)continue;\n'
++'   float c=wc(x,t,x2,u);if(c>bc){bc=c;bu=u;}}\n'
++'  if(bu<0||bc<0.6)continue; /* across a fault the waveforms do not match: skip the neighbour */\n'
++'  b[n]=texelFetch(inT,ivec2(x2,bu),0).r;n++;}\n'
++' float v=cv;\n'
++' if(n>=3){\n'
++'  for(int i=1;i<7;i++){if(i>=n)break;float key=b[i];int j=i-1;\n'
++'   while(j>=0&&b[j]>key){b[j+1]=b[j];j--;}\n'
++'   b[j+1]=key;}\n'
++'  v=(n%2==1)?b[n/2]:0.5*(b[n/2-1]+b[n/2]);\n'
++'  if(v<lo||v>hi)v=cv;}\n'
++' o=vec4(v,0.0,0.0,0.0);}\n';
 function gattrKit(){if(GATTR.ok!==null)return GATTR.ok;
  GATTR.ok=false;
  try{
   if(!window.SVML||!SVML.glKit)return false;
   const kit=SVML.glKit();if(!kit)return false;
   GATTR.kit=kit;
-  GATTR.progs={fir2:kit.prog(GA_FIR),win:kit.prog(GA_WIN),sim:kit.prog(GA_SIM),med:kit.prog(GA_MED),ph:kit.prog(GA_PH),fr:kit.prog(GA_FR),sm7:kit.prog(GA_SM7),swt:kit.prog(GA_SWT),edg:kit.prog(GA_EDG)};
+  GATTR.progs={fir2:kit.prog(GA_FIR),win:kit.prog(GA_WIN),sim:kit.prog(GA_SIM),med:kit.prog(GA_MED),ph:kit.prog(GA_PH),fr:kit.prog(GA_FR),sm7:kit.prog(GA_SM7),swt:kit.prog(GA_SWT),edg:kit.prog(GA_EDG),dipf:kit.prog(GA_DIPF),dsm:kit.prog(GA_DSM),crv:kit.prog(GA_CRV),ssm:kit.prog(GA_SSM)};
   GATTR.ok=true;
  }catch(e){GATTR.lastErr=e}
  return GATTR.ok}
@@ -976,6 +1032,16 @@ function gpuAttr(kind,data,nx,ns){
     else{outT=_gaPass2(envT,fr,GATTR.progs.swt,nx,ns,pr=>{gl.uniform1f(kit.U(pr,'nyq'),nyq)});gl.deleteTexture(fr)}}
    gl.deleteTexture(envT)}
   gl.deleteTexture(hh)}
+ else if(kind==='dip'||kind==='crv'||kind==='ssm'){
+  const df=_gaPass(sec,GATTR.progs.dipf,nx,ns,null);
+  if(kind==='ssm'){
+   let lo=Infinity,hi=-Infinity;for(let i=0;i<data.length;i++){const v=data[i];if(v<lo)lo=v;if(v>hi)hi=v}
+   outT=_gaPass2(sec,df,GATTR.progs.ssm,nx,ns,pr=>{gl.uniform1f(kit.U(pr,'lo'),lo);gl.uniform1f(kit.U(pr,'hi'),hi)})}
+  else{
+   const sd=_gaPass(df,GATTR.progs.dsm,nx,ns,null);
+   if(kind==='dip')outT=sd;
+   else{outT=_gaPass(sd,GATTR.progs.crv,nx,ns,null);gl.deleteTexture(sd)}}
+  gl.deleteTexture(df)}
  else throw new Error('no gpu kernel for '+kind);
  const out=_gaRead(outT,nx,ns);gl.deleteTexture(sec);
  if(kind==='flk')for(let i=0;i<out.length;i++)out[i]=1-out[i];
@@ -3712,7 +3778,7 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
    try{
     if(!window.SVML||!SVML.glKit||!SVML.glKit())throw new Error('no GPU kit');
     const nx=S.sec.nx,ns=S.segy.ns,data=S.sec.data;
-    const kinds=['env','rms','agc','bp','med','sim','flk','spf','dom','phs','cph','ifr','swt','edg','ssm','rai','dip'];
+    const kinds=['env','rms','agc','bp','med','sim','flk','spf','dom','phs','cph','ifr','swt','edg','ssm','rai','dip','crv'];
     c.r={};
     for(const k of kinds){
       GATTR.off=true;let t0=performance.now();const a=computeAttr(k,data,nx,ns);const tC=Math.round(performance.now()-t0);const eC=GATTR.lastEngine;
