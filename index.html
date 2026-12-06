@@ -468,13 +468,19 @@ async function attachCache(sg){
   S.items=[];S.sel=-1;S.undo=[];S.slice=null;S.tex={};S.gridCache=null;S.tms=Math.round(sg.ns*sg.dt*0.4);
   restoreAuto();updateInfo();updateControls();if(!S.items.length)addItem('horizon');
   await showSection(true);syncPos();setView(S.vmode);$('banner').hidden=true;
+  {const had=PROJ.datasets.find(x=>x.type==='cache3d'&&x.cacheName===sg.man.name);
+   const d=projRegister(sg.file);if(had&&had.state){applyState(had.state);draw()}}
   status(sg.man.name+' \u2014 cache, '+sg.nIL+' il \u00d7 '+sg.nXL+' xl \u00d7 '+sg.ns+' smp (int8 display cache, '+Math.round(sg.cube.length/1048576)+' MB)')}
 $('bCache').onclick=()=>$('cacheDir').click();
 $('cacheDir').onchange=async e=>{
   const files=[...e.target.files];if(!files.length)return;
   const byRel=new Map(files.map(f=>[f.webkitRelativePath.split('/').slice(1).join('/'),f]));
-  try{status('Reading cache manifest\u2026');projStash();const sg=await openCache(n=>byRel.get(n));await attachCache(sg)}
-  catch(err){console.error(err);status('Cache open failed: '+err.message)}};
+  try{status('Reading cache manifest\u2026');projStash();const sg=await openCache(n=>byRel.get(n));
+    if(RELINK){const rl=RELINK;RELINK=null;
+      if(rl.expect&&sg.man.name!==rl.expect){status('Picked folder holds "'+sg.man.name+'" but the project needs "'+rl.expect+'". Opening the picked one anyway.')}
+      await attachCache(sg);const d=PROJ.datasets.find(x=>x.id===rl.id);if(d){PROJ.active=d.id;if(rl.state){applyState(rl.state);draw()}projRender()}}
+    else await attachCache(sg)}
+  catch(err){console.error(err);RELINK=null;status('Cache open failed: '+err.message)}};
 /* ===== cache builder: SEG-Y (loaded) -> svcache1 folder, fully local ===== */
 function cbMaxAbsInto(src,sni,snx,snz,dst){ /* max-abs 2x decimate, edge-safe */
   const dni=Math.ceil(sni/2),dnx=Math.ceil(snx/2),dnz=Math.ceil(snz/2);
@@ -2579,9 +2585,13 @@ async function zipRead(blob){ // returns {name:Blob}; supports stored + deflate
     out[name]=b;q+=46+nl+el+cl}
   return out}
 function projStash(){const d=PROJ.datasets.find(x=>x.id===PROJ.active);if(d&&S.segy&&d.file===S.segy.file)d.state=stateObj()}
-function projKind(sg){return sg.is3d?'seismic3d':'seismic2d'}
-function projRegister(file){const sg=S.segy;let d=PROJ.datasets.find(x=>x.file===file);
-  if(!d){d={id:'d'+(PROJ.nid++),type:projKind(sg),name:file.name.replace(/\.(sgy|segy)$/i,''),file,state:null,crs:null,dims:sg.is3d?sg.nIL+'×'+sg.nXL+' tr':sg.n+' tr',ns:sg.ns,dt:sg.dt};PROJ.datasets.push(d)}
+function projKind(sg){return sg.cube?'cache3d':sg.is3d?'seismic3d':'seismic2d'}
+function projRegister(file){const sg=S.segy;
+  let d=sg.cube?PROJ.datasets.find(x=>x.type==='cache3d'&&x.cacheName===sg.man.name):PROJ.datasets.find(x=>x.file===file);
+  if(!d){d={id:'d'+(PROJ.nid++),type:projKind(sg),name:file.name.replace(/\.(sgy|segy)$/i,''),file,state:null,crs:null,dims:sg.is3d?sg.nIL+'×'+sg.nXL+' tr':sg.n+' tr',ns:sg.ns,dt:sg.dt};
+    if(sg.cube){d.cacheName=sg.man.name;d.cacheManifest=sg.man}
+    PROJ.datasets.push(d)}
+  if(sg.cube){d.file=sg.file;d.cacheManifest=sg.man;d.cacheCube=sg;d.unlinked=false}
   PROJ.active=d.id;projRender();return d}
 function projRender(){
   const L=$('projList');if(!L)return;L.innerHTML='';
@@ -2595,15 +2605,23 @@ function projRender(){
     const sm=document.createElement('small');sm.textContent=isW?d.dims:(d.dims+' · '+d.ns+' smp · '+d.dt+' ms');sm.style.flexBasis='100%';r.append(sm);
     L.append(r)}
   $('projName').value=PROJ.name;crsPicker($('projCrsHost'),()=>PROJ.crs,v=>{PROJ.crs=v},null);const ad=PROJ.datasets.find(x=>x.id===PROJ.active);$('dsCrsHost').innerHTML='';if(ad)crsPicker($('dsCrsHost'),()=>ad.crs,v=>{ad.crs=v},'Same as project');else $('dsCrsHost').textContent='(no dataset)'}
-async function projActivate(id){const d=PROJ.datasets.find(x=>x.id===id);if(!d)return;if(d.type==='well'){wellShow(id);return}if(d.type==='shape'){projMapShow();return}projStash();await loadFile(d.file)}
+async function projActivate(id){const d=PROJ.datasets.find(x=>x.id===id);if(!d)return;if(d.type==='well'){wellShow(id);return}if(d.type==='shape'){projMapShow();return}
+  if(d.type==='cache3d'){if(d.unlinked||!d.cacheCube){projStash();RELINK={id:d.id,expect:d.cacheName,state:d.state};status('This project needs the cache folder "'+d.cacheName+'". Pick it now.');$('cacheDir').click();return}
+    projStash();await attachCache(d.cacheCube);if(d.state){applyState(d.state);draw()}return}
+  projStash();await loadFile(d.file)}
+let RELINK=null;
 async function projRemove(id){const i=PROJ.datasets.findIndex(x=>x.id===id);if(i<0)return;const was=PROJ.active===id;PROJ.datasets.splice(i,1);
-  if(was){PROJ.active=null;if(PROJ.datasets.length){await loadFile(PROJ.datasets[Math.min(i,PROJ.datasets.length-1)].file)}else{S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw()}}
+  if(was){PROJ.active=null;const nd=PROJ.datasets[Math.min(i,PROJ.datasets.length-1)];if(PROJ.datasets.length&&nd.file){await loadFile(nd.file)}else if(PROJ.datasets.length){projActivate(nd.id)}else{S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw()}}
   projRender()}
 function projSafe(s){return String(s).replace(/[^A-Za-z0-9._-]+/g,'_').slice(0,60)||'x'}
 async function projBuild(){projStash();
   const man={format:'seismic-viewer-project',version:1,created:new Date().toISOString(),name:PROJ.name,crs:PROJ.crs,active:PROJ.active,datasets:[]};
   const ents=[];
-  for(const d of PROJ.datasets){const path='data/'+d.id+'_'+projSafe(d.file.name);
+  for(const d of PROJ.datasets){const path='data/'+d.id+'_'+projSafe(d.file?d.file.name:d.name);
+    if(d.type==='cache3d'){ /* cache folder stays on disk; the project stores the manifest and asks for the folder on open */
+      man.datasets.push({id:d.id,type:d.type,name:d.name,file:path,origName:d.cacheName||d.name,size:0,dims:d.dims,ns:d.ns,dt:d.dt,state:d.state,crs:d.crs||null,external:'cache-folder'});
+      ents.push({name:path,blob:new Blob([JSON.stringify(d.cacheManifest||{})],{type:'application/json'})});
+      continue}
     man.datasets.push({id:d.id,type:d.type,name:d.name,file:path,origName:d.file.name,size:d.file.size,dims:d.dims,ns:d.ns,dt:d.dt,state:d.state,crs:d.crs||null});
     ents.push({name:path,blob:d.file.virtual?await d.file.toBlob():d.file});
     if(d.type==='shape'){const me=man.datasets[man.datasets.length-1];me.extra={};for(const k of ['dbf','prj']){if(d.extra&&d.extra[k]){const p2='data/'+d.id+'_'+projSafe(d.extra[k].name);me.extra[k]=p2;ents.push({name:p2,blob:d.extra[k]})}}}}
@@ -2619,12 +2637,22 @@ async function projLoadBlob(blob){
 async function projLoadFromManifest(man,z){
   PROJ.datasets=[];PROJ.active=null;PROJ.nid=1;PROJ.name=man.name||'Untitled project';PROJ.crs=(man.crs&&typeof man.crs==='object')?man.crs:{kind:'none'};
   for(const m of man.datasets){const b=z[m.file];if(!b)throw new Error('Missing data file: '+m.file);
+    if(m.type==='cache3d'){let cman={};try{cman=JSON.parse(await b.text())}catch(e){}
+      PROJ.datasets.push({id:m.id,type:m.type,name:m.name,file:null,state:m.state||null,crs:m.crs||null,dims:m.dims,ns:m.ns,dt:m.dt,cacheName:m.origName,cacheManifest:cman.format==='svcache1'?cman:null,unlinked:true});
+      continue}
     PROJ.datasets.push({id:m.id,type:m.type,name:m.name,file:b.virtual?b:new File([b],m.origName||m.id+'.sgy'),state:m.state||null,crs:m.crs||null,dims:m.dims,ns:m.ns,dt:m.dt});
     if(m.type==='shape'){const dd=PROJ.datasets[PROJ.datasets.length-1];dd.extra={dbf:null,prj:null};for(const k of ['dbf','prj'])if(m.extra&&m.extra[k]&&z[m.extra[k]])dd.extra[k]=new File([z[m.extra[k]]],m.extra[k].split('/').pop());
       dd.sh=shpParse(await b.arrayBuffer());dd.db=dd.extra.dbf?dbfParse(await dd.extra.dbf.arrayBuffer()):null;dd.wkt=dd.extra.prj?await dd.extra.prj.text():'';dd.crs=m.crs||{kind:'none'};dd.dims=shapeInfo(dd)}
     if(m.type==='well'){const dd=PROJ.datasets[PROJ.datasets.length-1];dd.w=parseLAS(await b.text());dd.dims=wellInfoText(dd.w);wellRecompute(dd)}
     PROJ.nid=Math.max(PROJ.nid,+String(m.id).replace(/\D/g,'')+1)}
-  const a=PROJ.datasets.find(x=>x.id===man.active)||PROJ.datasets.find(x=>x.type==='seismic3d'||x.type==='seismic2d');
+  let a=PROJ.datasets.find(x=>x.id===man.active)||PROJ.datasets.find(x=>x.type==='seismic3d'||x.type==='seismic2d');
+  if(a&&a.type==='cache3d'){ /* needs its folder: activate through the relink flow instead of loadFile */
+    PROJ.active=a.id;projRender();
+    RELINK={id:a.id,expect:a.cacheName,state:a.state};
+    status('This project needs the cache folder "'+a.cacheName+'". Use "Open cache folder\u2026" to link it; your picks for it are saved in the project.');
+    const b=PROJ.datasets.find(x=>x!==a&&(x.type==='seismic3d'||x.type==='seismic2d'));
+    if(b){await loadFile(b.file);return projRender()}
+    S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw();return projRender()}
   S.segy=null;S.items=[];S.sel=-1;
   if(a)await loadFile(a.file);
   projRender();return man}
@@ -3232,6 +3260,25 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     if(_tok.includes('surfsec')){S.type='il';S.k=27;S.ilK=27;await showSection(true)}
     else if(_tok.includes('surf3d')){S.show.sf=true;setView('3d');await ensure3D();draw()}
     else if(_tok.includes('surfmap')){setView('map');if(!S.slice)await loadSlice(500);draw()}}
+  if(_tok.includes('cachex')){const c={};
+    try{const g=async n=>{const r=await fetch('f3cache/f3/'+n);if(!r.ok)throw new Error(n);return r.blob()};
+     const sg=await openCache(g);await attachCache(sg);
+     /* 3D */
+     S.ilK=400;S.xlK=700;setView('3d');await ensure3D();draw();c.d3={il:!!S.tex.il,xl:!!S.tex.xl,slice:!!S.slice};
+     /* AVO synthetic */
+     try{avoShow();c.avo=true}catch(e){c.avo='ERR '+e.message}
+     /* project roundtrip with the cache dataset active */
+     const it=S.items[S.sel];it.points.push({il:ilNum(400),xl:xlNum(700),t:600,stick:0});
+     const {blob,man}=await projBuild();c.projType=man.datasets.map(d=>d.type+(d.external?':'+d.external:'')).join('|');c.zipKB=Math.round(blob.size/1024);
+     const z=await zipRead(blob);const cm=man.datasets.find(d=>d.type==='cache3d');const entry=z[cm.file];c.manifestEmbedded=entry?JSON.parse(await entry.text()).format:null;
+     PROJ.datasets=[];PROJ.active=null;S.segy=null;S.items=[];S.sel=-1;
+     await projLoadBlob(blob);const cd=PROJ.datasets.find(d=>d.type==='cache3d');c.afterLoad={datasets:PROJ.datasets.map(d=>d.type+(d.unlinked?':unlinked':'')),picks:cd.state.items.reduce((a,i)=>a+(i.points||[]).length,0)};
+     /* relink from the same getter (what the folder pick does) */
+     const sg2=await openCache(g);RELINK={id:cd.id,expect:cd.cacheName,state:cd.state};
+     const rl=RELINK;RELINK=null;await attachCache(sg2);const d2=PROJ.datasets.find(x=>x.id===rl.id);if(d2){PROJ.active=d2.id;if(rl.state){applyState(rl.state);draw()}}
+     c.relink={picks:S.items.length?(S.items.find(i=>i.kind==='horizon')||S.items[0]).points.length:0,sec:S.sec?S.sec.nx:0};
+    }catch(e){c.err=e.message}
+    window.CACHEX=c}
   if(_tok.includes('cachebuild')){const c={};
     try{const files=new Map();const write=async(p,b)=>{files.set(p,new Uint8Array(await b.arrayBuffer()))};
      const sg=S.segy,tr=30*sg.nXL+45;
