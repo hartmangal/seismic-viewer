@@ -96,6 +96,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="row"><label style="width:70px">Crossline</label><input type="range" id="xlS" min="0" max="0" value="0"><b id="xlV" style="min-width:34px">-</b></div>
     <div class="row"><label style="width:70px">Time (ms)</label><input type="range" id="tS" min="0" max="0" value="0"><b id="tV" style="min-width:34px">-</b></div>
     <div class="row"><button id="bSlice">Load time slice</button></div>
+    <div class="row"><label title="Files over 1.5 GB: by default the time slice reads only every 2nd to 8th inline to stay fast"><input type="checkbox" id="sliceFull"> Read every inline (slow on files over 1.5 GB)</label></div>
     <div class="hint" id="sliceInfo"></div>
   </section>
   <section id="panelMap" hidden>
@@ -254,9 +255,12 @@ class Segy{
   async index2D(){
     const n=this.n,B=2000;const cand=[[this.byteXL,'crossline bytes '+this.byteXL],[21,'CDP number (bytes 21-24)'],[17,'shotpoint (bytes 17-20)'],[1,'trace sequence in line (bytes 1-4)']];
     const cols=cand.map(()=>new Int32Array(n));const xy=new Float64Array(2*n);
-    for(let s0=0;s0<n;s0+=B){const c=Math.min(B,n-s0);
-      const buf=await this.file.slice(3600+s0*this.tsize,3600+(s0+c)*this.tsize).arrayBuffer();const dv=new DataView(buf);
-      for(let i=0;i<c;i++){const o=i*this.tsize;for(let q=0;q<cand.length;q++)cols[q][s0+i]=dv.getInt32(o+cand[q][0]-1,this.le);
+    const big=n*this.tsize>300e6; /* big file: read only the 240-byte header of each trace instead of the whole file */
+    for(let s0=0;s0<n;s0+=B){const c=Math.min(B,n-s0);let dvAll;
+      if(!big){dvAll=new DataView(await this.file.slice(3600+s0*this.tsize,3600+(s0+c)*this.tsize).arrayBuffer())}
+      const hb=big?new Array(c):null;
+      if(big){for(let u=0;u<c;u+=250)await Promise.all(Array.from({length:Math.min(250,c-u)},(_,q)=>this.file.slice(3600+(s0+u+q)*this.tsize,3600+(s0+u+q)*this.tsize+240).arrayBuffer().then(b=>{hb[u+q]=new DataView(b)})))}
+      for(let i=0;i<c;i++){const o=big?0:i*this.tsize;const dv=big?hb[i]:dvAll;for(let q=0;q<cand.length;q++)cols[q][s0+i]=dv.getInt32(o+cand[q][0]-1,this.le);
         const sc=dv.getInt16(o+70,this.le),f=sc>0?sc:(sc<0?1/-sc:1);xy[2*(s0+i)]=dv.getInt32(o+72,this.le)*f;xy[2*(s0+i)+1]=dv.getInt32(o+76,this.le)*f}}
     let pick=-1;
     for(let q=0;q<cand.length&&pick<0;q++){const c=cols[q];if(n<2){pick=q;break}const st=c[1]-c[0];if(st===0)continue;let ok=true;for(let i=1;i<n;i++)if(c[i]-c[i-1]!==st){ok=false;break}if(ok)pick=q}
@@ -684,14 +688,14 @@ function syncPos(){
   $('bSlice').disabled=!!(S.slice&&Math.round(S.tms/s.dt)===S.slice.si);
 }
 /* time slice: one sequential pass over the file reading one sample per trace */
-let sliceJob=0;
+let sliceJob=0;let BIGSLICE=1.5e9;
 function decodeOne(sg,dv,o){const le=sg.le;switch(sg.fmt){case 5:return dv.getFloat32(o,le);case 1:return ibm(dv.getUint32(o,le));case 2:return dv.getInt32(o,le);case 3:return dv.getInt16(o,le);default:return dv.getInt8(o)}}
 async function loadSlice(tms){
   const s=S.segy;if(!s||!s.is3d)return;
   const si=Math.max(0,Math.min(s.ns-1,Math.round(tms/s.dt)));
   const rgb=S.bg==='srgb';
   const fk=rgb?['f1','f2','f3'].map(fval).join(','):'';
-  if(S.slice&&S.slice.si===si&&!!S.slice.rgb===rgb&&(!rgb||S.slice.fk===fk))return;
+  if(S.slice&&S.slice.si===si&&!!S.slice.rgb===rgb&&(!rgb||S.slice.fk===fk)&&(rgb||(S.slice.stride||1)===(s.file.size>BIGSLICE&&!$('sliceFull').checked?Math.max(2,Math.min(8,Math.ceil(s.file.size/1e9))):1)))return;
   const job=++sliceJob;const total=s.nIL*s.nXL;
   const dt=s.dt/1000;let hw=0,kern=null;
   if(rgb){kern=['f1','f2','f3'].map(id=>{const f=fval(id),sg=5/(2*Math.PI*f)/dt;const w=Math.min(60,Math.ceil(3*sg));const kc=[],ks=[];
@@ -701,6 +705,14 @@ async function loadSlice(tms){
   const ch=rgb?[0,1,2].map(()=>({re:new Float32Array(total),im:new Float32Array(total)})):null;
   const per=Math.max(1,Math.floor(48e6/s.tsize));
   const k0=rgb?Math.max(0,si-hw):si,k1=rgb?Math.min(s.ns-1,si+hw):si;
+  const stride=(!rgb&&s.file.size>BIGSLICE&&!$('sliceFull').checked)?Math.max(2,Math.min(8,Math.ceil(s.file.size/1e9))):1;
+  if(stride>1){ /* big file: read every stride-th inline only, repeat it over the skipped inlines (fast preview) */
+    const rows=[];for(let i=0;i<s.nIL;i+=stride)rows.push(i);let done=0;
+    for(let u=0;u<rows.length;u+=6){if(job!==sliceJob)return;
+      await Promise.all(rows.slice(u,u+6).map(async i=>{const buf=await s.file.slice(3600+i*s.nXL*s.tsize,3600+(i+1)*s.nXL*s.tsize).arrayBuffer();const dv=new DataView(buf);
+        for(let k=0;k<s.nXL;k++){const val=decodeOne(s,dv,k*s.tsize+240+si*s.bps);for(let r=i;r<Math.min(s.nIL,i+stride);r++)data[r*s.nXL+k]=val}done++}));
+      $('sliceInfo').textContent='Reading time slice (preview, every '+stride+'. inline): '+Math.round(done/rows.length*100)+'%'}
+  }else
   for(let n=0;n<total;n+=per){
     if(job!==sliceJob)return;
     const cnt=Math.min(per,total-n);
@@ -718,7 +730,7 @@ async function loadSlice(tms){
     for(let i=0;i<total;i++){R[i]=Math.hypot(ch[0].re[i],ch[0].im[i])/kern[0].norm;G[i]=Math.hypot(ch[1].re[i],ch[1].im[i])/kern[1].norm;B[i]=Math.hypot(ch[2].re[i],ch[2].im[i])/kern[2].norm}
     S.slice={si,tms:si*s.dt,rgb:true,fk,chans:[R,G,B],clips:[clipOf(R)||1,clipOf(G)||1,clipOf(B)||1]};S.tex.ts=null;
     $('sliceInfo').textContent='RGB time slice at '+S.slice.tms+' ms loaded.'}
-  else{S.slice={si,tms:si*s.dt,rgb:false,data,clip:clipOf(data)};S.tex.ts=null;$('sliceInfo').textContent='Time slice at '+S.slice.tms+' ms loaded.'}
+  else{S.slice={si,tms:si*s.dt,rgb:false,data,clip:clipOf(data),stride};S.tex.ts=null;$('sliceInfo').textContent='Time slice at '+S.slice.tms+' ms loaded'+(stride>1?' as a PREVIEW: only every '+stride+' inlines were read (tick "Read every inline" for full resolution, slow on big files).':'.')}
   syncPos();
 }
 function sliceImg(){
@@ -752,6 +764,25 @@ async function ensure3D(){
   }
   sliceImg();
 }
+/* fast IDW: same weights (1/(d2+1)^2) as before, but only picks within a bucket window are summed (weights farther than ~48 index units are below 2e-7 of a neighbour). P:[{a,b,t}] in index units. */
+function idwGrid(P,nIL,nXL,gx,gy,maxd){
+  const v=new Float32Array(gx*gy).fill(NaN),C=16,bw=Math.ceil(nXL/C)+1,bh=Math.ceil(nIL/C)+1,B=new Array(bw*bh);
+  for(const q of P){const ci=Math.max(0,Math.min(bw-1,Math.floor(q.b/C))),cj=Math.max(0,Math.min(bh-1,Math.floor(q.a/C))),k=cj*bw+ci;(B[k]||(B[k]=[])).push(q)}
+  const maxR=Math.ceil(maxd/C)+1;let mn=Infinity,mx=-Infinity;
+  for(let j=0;j<gy;j++){const a=gy>1?j/(gy-1)*(nIL-1):0,cj=Math.max(0,Math.min(bh-1,Math.floor(a/C)));
+    for(let i=0;i<gx;i++){const b=gx>1?i/(gx-1)*(nXL-1):0,ci=Math.max(0,Math.min(bw-1,Math.floor(b/C)));
+      let R=3,sw=0,st=0,best=Infinity,found=false;
+      for(;R<=Math.max(3,maxR);R=R<3?3:R+4){
+        sw=0;st=0;best=Infinity;found=false;
+        for(let y=Math.max(0,cj-R);y<=Math.min(bh-1,cj+R);y++)for(let x=Math.max(0,ci-R);x<=Math.min(bw-1,ci+R);x++){const L=B[y*bw+x];if(!L)continue;
+          for(const q of L){const da=q.a-a,db=q.b-b,d2=da*da+db*db;if(d2<best)best=d2;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t;found=true}}
+        if(found)break}
+      if(!found||best>maxd*maxd)continue;
+      const R2=Math.ceil(4*Math.sqrt(best)/C)+1; /* sparse picks: widen the window so far picks still count (weight falls as distance^-4) */
+      if(R2>R){sw=0;st=0;for(let y=Math.max(0,cj-R2);y<=Math.min(bh-1,cj+R2);y++)for(let x=Math.max(0,ci-R2);x<=Math.min(bw-1,ci+R2);x++){const L=B[y*bw+x];if(!L)continue;
+          for(const q of L){const da=q.a-a,db=q.b-b,d2=da*da+db*db;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t}}}
+      const t=st/sw;v[j*gx+i]=t;if(t<mn)mn=t;if(t>mx)mx=t}}
+  return {v,mn,mx}}
 /* horizon gridding (inverse distance weighting, local) */
 function gridHorizon(it,gx,gy){
   const s=S.segy;const key=it.id+':'+S.rev+':'+gx+'x'+gy;
@@ -759,13 +790,7 @@ function gridHorizon(it,gx,gy){
   const m=new Map();
   for(const p of it.points)m.set(p.il+','+p.xl,{a:(p.il-s.il0)/s.ilStep,b:(p.xl-s.xl0)/s.xlStep,t:p.t});
   const P=[...m.values()];if(P.length<3){S.gridCache[key]=null;return null}
-  const maxd=0.3*Math.hypot(s.nIL,s.nXL);const v=new Float32Array(gx*gy).fill(NaN);let mn=Infinity,mx=-Infinity;
-  for(let j=0;j<gy;j++){const a=gy>1?j/(gy-1)*(s.nIL-1):0;
-    for(let i=0;i<gx;i++){const b=gx>1?i/(gx-1)*(s.nXL-1):0;
-      let sw=0,st=0,best=Infinity;
-      for(let q=0;q<P.length;q++){const da=P[q].a-a,db=P[q].b-b,d2=da*da+db*db;if(d2<best)best=d2;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*P[q].t}
-      if(best>maxd*maxd)continue;
-      const t=st/sw;v[j*gx+i]=t;if(t<mn)mn=t;if(t>mx)mx=t}}
+  const maxd=0.3*Math.hypot(s.nIL,s.nXL);const {v,mn,mx}=idwGrid(P,s.nIL,s.nXL,gx,gy,maxd);
   if(mn===Infinity){S.gridCache[key]=null;return null}
   const r={gx,gy,v,mn,mx};S.gridCache[key]=r;
   const ks=Object.keys(S.gridCache);if(ks.length>24)delete S.gridCache[ks[0]];
@@ -1817,13 +1842,8 @@ async function expXY(sg,pts){
 /* simple IDW grid of picks in index space (same idea as the map surface), own copy that takes the dataset */
 function expGridPicks(sg,pts,gx,gy){
   const m=new Map();for(const p of pts)m.set(p.il+','+p.xl,{a:(p.il-sg.il0)/sg.ilStep,b:(p.xl-sg.xl0)/sg.xlStep,t:p.t});
-  let P=[...m.values()];if(P.length<3)return null;if(P.length>3000){const st=Math.ceil(P.length/3000);P=P.filter((q,i)=>i%st===0)}
-  const maxd=0.3*Math.hypot(sg.nIL,sg.nXL),v=new Float32Array(gx*gy).fill(NaN);
-  for(let j=0;j<gy;j++){const a=gy>1?j/(gy-1)*(sg.nIL-1):0;
-    for(let i=0;i<gx;i++){const b=gx>1?i/(gx-1)*(sg.nXL-1):0;let sw=0,st=0,best=Infinity;
-      for(const q of P){const da=q.a-a,db=q.b-b,d2=da*da+db*db;if(d2<best)best=d2;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t}
-      if(best>maxd*maxd)continue;v[j*gx+i]=st/sw}}
-  return v}
+  let P=[...m.values()];if(P.length<3)return null;
+  return idwGrid(P,sg.nIL,sg.nXL,gx,gy,0.3*Math.hypot(sg.nIL,sg.nXL)).v}
 /* ZMAP+ text from a north-up X/Y grid: values[col][row], rows north to south. Layout as described at surferhelp.goldensoftware.com (ZMAP grid format) */
 function zmapText(name,nr,nc,x0,x1,y0,y1,val,comment){
   const NUL=1e30,fw=20,L=['! '+comment.join('\n! '),'@'+name+' HEADER, GRID, 5',fw+', '+NUL.toExponential(7).replace('e+','E+')+', , 7, 1',nr+', '+nc+', '+fx(x0,4)+', '+fx(x1,4)+', '+fx(y0,4)+', '+fx(y1,4),'0.0, 0.0, 0.0','@'];
@@ -2308,8 +2328,31 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     const xyz=r.names.find(n=>/horizons\/.*points\.xyz$/.test(n)&&/Horizon_1/.test(n)&&/demo_synthetic/.test(n));if(xyz){const t=(await z[xyz].text()).split('\n').filter(Boolean);c.xyzN=t.length;c.xyzFirst=t[0];c.xyzExpected=(700000+25*(5+0*8+0)).toFixed(2)}
     c.readmeHead=r.readme.slice(0,1400);
     const rd=new FileReader();window.__b64=await new Promise(res=>{const f=new FileReader();f.onload=()=>res(f.result.split(',')[1]);f.readAsDataURL(r.blob)});window.EXPCHK=c}
+  if(_tok.includes('perftest')){const c={};const nIL=300,nXL=400,ns=500,tsz=240+ns*4;const parts=[];const hd=new ArrayBuffer(3600),hv=new DataView(hd);hv.setUint16(3216,2000);hv.setUint16(3220,ns);hv.setUint16(3224,5);parts.push(hd);
+    const tr=new Float32Array(ns);for(let t=0;t<ns;t++)tr[t]=Math.sin(t/7)*1000;
+    for(let i=0;i<nIL;i++){const b=new ArrayBuffer(nXL*tsz),dv=new DataView(b);for(let j=0;j<nXL;j++){const o=j*tsz;dv.setInt32(o+188,1000+i);dv.setInt32(o+192,2000+j);dv.setInt16(o+70,1);dv.setInt32(o+72,500000+10*j);dv.setInt32(o+76,3000000+10*i);const f=new Float32Array(b,o+240,ns);f.set(tr);f[(i*7+j)%ns]=5000+i}parts.push(b)}
+    const big=new File(parts,'perf_generated_big.sgy');c.mb=Math.round(big.size/1e6);
+    let t0=performance.now();const sg=new Segy(big);await sg.init(189,193);c.initMs=Math.round(performance.now()-t0);c.dims=sg.nIL+'x'+sg.nXL;
+    t0=performance.now();await sg.section('il',150);c.ilMs=Math.round(performance.now()-t0);
+    t0=performance.now();await sg.section('xl',200);c.xlMs=Math.round(performance.now()-t0);
+    S.segy=sg;S.type='il';await loadFile(big);c.loadMs=Math.round(performance.now()-t0);
+    t0=performance.now();S.bg='sslice';await loadSlice(200);c.sliceFullMs=Math.round(performance.now()-t0);c.sliceStride=S.slice.stride;
+    BIGSLICE=50e6;S.slice=null;t0=performance.now();await loadSlice(200);c.sliceStrideMs=Math.round(performance.now()-t0);c.sliceStride2=S.slice.stride;c.sliceInfo=$('sliceInfo').textContent.slice(0,90);
+    // IDW with many picks
+    const P=[];for(let i=0;i<nIL;i+=1)for(let j=0;j<nXL;j+=8)P.push({a:i,b:j,t:300+i+0.5*j});
+    c.picks=P.length;t0=performance.now();const g=idwGrid(P,nIL,nXL,300,300,0.3*Math.hypot(nIL,nXL));c.idwMs=Math.round(performance.now()-t0);{const t1=performance.now();let acc=0;for(let j=0;j<30;j++)for(let i=0;i<30;i++){const a=j/29*(nIL-1),b=i/29*(nXL-1);let sw=0,st=0;for(const q of P){const da=q.a-a,db=q.b-b,d2=da*da+db*db,w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t}acc+=st/sw}c.bruteMsEst300=Math.round((performance.now()-t1)*100)}c.idwCenter=g.v[150*300+150];c.idwExpected=300+150*(nIL-1)/299*0+0;
+    // exact reference check on small sample
+    const Q=P.filter((q,i)=>i%200===0);const gg=idwGrid(Q,nIL,nXL,40,40,0.3*Math.hypot(nIL,nXL));let err=0;
+    for(let j=0;j<40;j++)for(let i=0;i<40;i++){const a=j/39*(nIL-1),b=i/39*(nXL-1);let sw=0,st=0;for(const q of Q){const da=q.a-a,db=q.b-b,d2=da*da+db*db,w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t}const e=Math.abs(st/sw-gg.v[j*40+i]);if(!isNaN(e))err=Math.max(err,e)}c.idwMaxDiffMs=+err.toFixed(3);
+    // big 2D line
+    const n2=60000,t2=240+ns*4;const p2=[];const h2=new ArrayBuffer(3600),v2=new DataView(h2);v2.setUint16(3216,2000);v2.setUint16(3220,ns);v2.setUint16(3224,5);p2.push(h2);
+    for(let q=0;q<n2/2000;q++){const b=new ArrayBuffer(2000*t2),dv=new DataView(b);for(let k=0;k<2000;k++){const o=k*t2,n=q*2000+k;dv.setInt32(o+20,5000+n);dv.setInt16(o+70,1);dv.setInt32(o+72,500000+10*n);dv.setInt32(o+76,3000000+5*n)}p2.push(b)}
+    const f2=new File(p2,'perf_generated_2d.sgy');c.mb2d=Math.round(f2.size/1e6);t0=performance.now();const s2=new Segy(f2);await s2.init(189,193);c.init2dMs=Math.round(performance.now()-t0);c.src2d=s2.xlSrc;c.n2d=s2.n;c.xl0=s2.xl0;
+    window.PERFCHK=c}
   document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'')+(window.SHPCHK?' '+JSON.stringify(window.SHPCHK):'');
 })();
 </script>
 </body>
 </html>
+
+    
