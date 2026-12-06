@@ -58,6 +58,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   <button id="bCacheBuild" title="Build an svcache1 cache folder from the loaded SEG-Y (for very large cubes). Everything stays on your computer.">Build cache…</button>
   <button id="bSec" title="Security and privacy: what this page loads, stores and sends, plus a pinned offline copy">Security</button>
   <button id="bMl" title="ML faults: run a local, user-supplied model on the current section. Opt-in, nothing is uploaded">ML</button>
+  <button id="bRgt" title="RGT: dense relative geologic time from dip-guided least squares (local, GPU with CPU fallback). Shows contour overlay on the current section">RGT</button>
   <button id="bDemo"></button>
   <button id="bDemo2" title="Generated 2D line cut from the synthetic demo cube (real SEG-Y bytes, position only in the CDP header word)">Demo 2D line</button>
   <input type="file" id="file" hidden accept=".sgy,.segy,.SGY,.SEGY,*/*">
@@ -958,6 +959,55 @@ const GA_SSM=GA_HEAD+'uniform sampler2D inH;\nuniform float lo,hi;\nout vec4 o;\
 +'  v=(n%2==1)?b[n/2]:0.5*(b[n/2-1]+b[n/2]);\n'
 +'  if(v<lo||v>hi)v=cv;}\n'
 +' o=vec4(v,0.0,0.0,0.0);}\n';
+/* ===== dense RGT (relative geologic time): classical dip-guided least squares, CG on the
+   normal equations, GPU via the SVML glKit. Anchors: picked horizon points (strong) or the
+   first trace rgt=t (weak, sets the scale). Monotonicity enforced by a per-trace cummax pass. ===== */
+const GRGT={lastEngine:'cpu',lastErr:null,lastIter:0,lastRes:0};
+const GR_ATA=GA_HEAD.replace('uniform sampler2D inT;','uniform sampler2D inT;uniform sampler2D inD;')
++'uniform sampler2D inA;\nuniform float lam,am2;\nout vec4 o;\n'
++'float e1(int x,int t){ /* weighted reflector residual of the eq at (x,t); valid x<dim.x-1 */\n'
++' vec2 dc=texelFetch(inD,ivec2(x,t),0).rg;float d=dc.x,cf=dc.y;\n'
++' float r0=texelFetch(inT,ivec2(x,t),0).r;\n'
++' float rx=texelFetch(inT,ivec2(x+1,t),0).r;\n'
++' float rz=texelFetch(inT,ivec2(x,min(t+1,dim.y-1)),0).r;\n'
++' return cf*((rx-r0)+d*(rz-r0));}\n'
++'float es(int x,int t){ /* smoothness residual; valid 1<=t<=dim.y-2 */\n'
++' return lam*(texelFetch(inT,ivec2(x,t-1),0).r-2.0*texelFetch(inT,ivec2(x,t),0).r+texelFetch(inT,ivec2(x,t+1),0).r);}\n'
++'void main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);int i=P.x,j=P.y;\n'
++' float acc=0.0;\n'
++' if(i<dim.x-1){vec2 dc=texelFetch(inD,ivec2(i,j),0).rg;acc+=dc.y*(-(1.0+dc.x))*e1(i,j);}\n'
++' if(i>0&&i-1<dim.x-1){acc+=texelFetch(inD,ivec2(i-1,j),0).g*e1(i-1,j);}\n'
++' if(j>0&&i<dim.x-1){vec2 dc=texelFetch(inD,ivec2(i,j-1),0).rg;acc+=dc.y*dc.x*e1(i,j-1);}\n'
++' if(j<dim.y-2)acc+=lam*es(i,j+1);\n'
++' if(j>0&&j<dim.y-1)acc+=-2.0*lam*es(i,j);\n'
++' if(j>1)acc+=lam*es(i,j-1);\n'
++' vec4 a=texelFetch(inA,P,0);if(a.g>0.5)acc+=am2*texelFetch(inT,P,0).r;\n'
++' o=vec4(acc,0.0,0.0,0.0);}\n';
+const GR_B=GA_HEAD.replace('uniform sampler2D inT;','uniform sampler2D inA;')+'uniform float am2;\nout vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);vec4 a=texelFetch(inA,P,0);\n'
++' o=vec4(a.g>0.5?am2*a.r:0.0,0.0,0.0,0.0);}\n';
+const GR_COPY=GA_HEAD+'out vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);o=vec4(texelFetch(inT,P,0).r,0.0,0.0,0.0);}\n';
+const GR_UPDX=GA_HEAD+'uniform sampler2D inH;\nuniform float alpha;\nout vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);\n'
++' o=vec4(texelFetch(inT,P,0).r+alpha*texelFetch(inH,P,0).r,0.0,0.0,0.0);}\n';
+const GR_UPDR=GA_HEAD+'uniform sampler2D inH;\nuniform float alpha;\nout vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);\n'
++' o=vec4(texelFetch(inT,P,0).r-alpha*texelFetch(inH,P,0).r,0.0,0.0,0.0);}\n';
+const GR_UPDP=GA_HEAD+'uniform sampler2D inH;\nuniform float beta;\nout vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);\n'
++' o=vec4(texelFetch(inT,P,0).r+beta*texelFetch(inH,P,0).r,0.0,0.0,0.0);}\n';
+const GR_RED=GA_HEAD+'uniform sampler2D inH;\nuniform ivec2 src;\nuniform int mul;\nout vec4 o;\nvoid main(){\n'
++'/* halving reduction. mul=1: out=sum over 2x2 of inT*inH (first pass of a dot product); */\n'
++'/* mul=0: out=sum over 2x2 of inT (higher passes, summing partial sums) */\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);\n'
++' float acc=0.0;\n'
++' for(int a=0;a<2;a++)for(int b=0;b<2;b++){ivec2 q=2*P+ivec2(a,b);\n'
++'  if(q.x>=src.x||q.y>=src.y)continue;\n'
++'  float v=texelFetch(inT,q,0).r;\n'
++'  acc+=mul==1?v*texelFetch(inH,q,0).r:v;}\n'
++' o=vec4(acc,0.0,0.0,0.0);}\n';
 function gattrKit(){if(GATTR.ok!==null)return GATTR.ok;
  GATTR.ok=false;
  try{
@@ -988,6 +1038,126 @@ function _gaRead(t,nx,ns){const gl=GATTR.kit.gl,kit=GATTR.kit;
  kit.drawTo(t,nx,ns);const rb=new Float32Array(nx*ns*4);
  gl.readPixels(0,0,nx,ns,gl.RGBA,gl.FLOAT,rb);gl.deleteTexture(t);
  const out=new Float32Array(nx*ns);for(let x=0;x<nx;x++)for(let y=0;y<ns;y++)out[x*ns+y]=rb[(y*nx+x)*4];return out}
+function grgtKit(){if(!gattrKit())return false;
+ if(GRGT.progs)return true;
+ try{const kit=GATTR.kit;
+  GRGT.progs={ata:kit.prog(GR_ATA),b:kit.prog(GR_B),cpy:kit.prog(GR_COPY),ux:kit.prog(GR_UPDX),ur:kit.prog(GR_UPDR),up:kit.prog(GR_UPDP),red:kit.prog(GR_RED)};
+  return true}catch(e){GRGT.lastErr=e;return false}}
+function _grTex2(nx,ns,r,g){const sd=new Float32Array(nx*ns*4); /* inputs are trace-major (x*ns+y), like _gaSec */
+ for(let x=0;x<nx;x++)for(let y=0;y<ns;y++){const k=x*ns+y,o=(y*nx+x)*4;sd[o]=r?r[k]:0;sd[o+1]=g?g[k]:0}
+ return GATTR.kit.tex(nx,ns,sd)}
+function _grDot(ta,tb,nx,ns){ /* <ta,tb> by halving reduction; inputs kept */
+ const kit=GATTR.kit,gl=kit.gl,pr=GRGT.progs.red;
+ let w=nx,h=ns,a=ta,b=tb,own=false,first=true;
+ while(w>1||h>1){
+  const w2=Math.ceil(w/2),h2=Math.ceil(h/2);
+  const ot=kit.tex(w2,h2,null);kit.drawTo(ot,w2,h2);gl.useProgram(pr.p);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,a);gl.uniform1i(kit.U(pr,'inT'),0);
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,b);gl.uniform1i(kit.U(pr,'inH'),1);
+  gl.uniform2i(kit.U(pr,'dim'),w2,h2);gl.uniform2i(kit.U(pr,'src'),w,h);
+  gl.uniform1i(kit.U(pr,'mul'),first?1:0);first=false;
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  if(own){gl.deleteTexture(a);if(b!==a)gl.deleteTexture(b)}
+  a=ot;b=ot;w=w2;h=h2;own=true}
+ const rb=new Float32Array(4);kit.drawTo(a,1,1);gl.readPixels(0,0,1,1,gl.RGBA,gl.FLOAT,rb);
+ gl.deleteTexture(a);return rb[0]}
+function _grAta(pT,dT,aT,nx,ns,lam,am2){
+ const kit=GATTR.kit,gl=kit.gl,pr=GRGT.progs.ata;
+ const ot=kit.tex(nx,ns,null);kit.drawTo(ot,nx,ns);gl.useProgram(pr.p);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,pT);gl.uniform1i(kit.U(pr,'inT'),0);
+ gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,dT);gl.uniform1i(kit.U(pr,'inD'),1);
+ gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,aT);gl.uniform1i(kit.U(pr,'inA'),2);
+ gl.uniform2i(kit.U(pr,'dim'),nx,ns);
+ gl.uniform1f(kit.U(pr,'lam'),lam);gl.uniform1f(kit.U(pr,'am2'),am2);
+ gl.drawArrays(gl.TRIANGLES,0,3);return ot}
+function _grB(aT,nx,ns,am2){
+ const kit=GATTR.kit,gl=kit.gl,pr=GRGT.progs.b;
+ const ot=kit.tex(nx,ns,null);kit.drawTo(ot,nx,ns);gl.useProgram(pr.p);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,aT);gl.uniform1i(kit.U(pr,'inA'),0);
+ gl.uniform2i(kit.U(pr,'dim'),nx,ns);gl.uniform1f(kit.U(pr,'am2'),am2);
+ gl.drawArrays(gl.TRIANGLES,0,3);return ot}
+function grgtSolveGpu(dip,cf,anchors,nx,ns,lam,am,iters,tol){
+ if(!grgtKit())throw new Error('rgt gpu unavailable: '+(GRGT.lastErr||'no kit'));
+ const kit=GATTR.kit,gl=kit.gl;
+ if(nx>kit.maxTex||ns>kit.maxTex)throw new Error('section too large for GPU textures');
+ const dT=_grTex2(nx,ns,dip,cf),aT=_grTex2(nx,ns,anchors.v,anchors.f),am2=am*am;
+ const bT=_grB(aT,nx,ns,am2);
+ /* init x0=sample index (linear ramp, close to the solution): r0=b-A x0, p0=r0 */
+ const x0=new Float32Array(nx*ns);for(let x=0;x<nx;x++)for(let y=0;y<ns;y++)x0[x*ns+y]=y;
+ let xT=_grTex2(nx,ns,x0,null);
+ const ax0=_grAta(xT,dT,aT,nx,ns,lam,am2);
+ let rT=_gaPass2(bT,ax0,GRGT.progs.ur,nx,ns,pr=>gl.uniform1f(kit.U(pr,'alpha'),1));
+ gl.deleteTexture(ax0);
+ let pT=_gaPass(rT,GRGT.progs.cpy,nx,ns,null);
+ gl.deleteTexture(bT);
+ let rr=_grDot(rT,rT,nx,ns);const rr0=rr;GRGT.lastIter=0;GRGT.lastRes=1;
+ for(let it=0;it<iters;it++){
+  const qT=_grAta(pT,dT,aT,nx,ns,lam,am2);
+  const pq=_grDot(pT,qT,nx,ns);
+  if(!(pq>0)){gl.deleteTexture(qT);break}
+  const alpha=rr/pq;
+  const xT2=_gaPass2(xT,pT,GRGT.progs.ux,nx,ns,pr=>gl.uniform1f(kit.U(pr,'alpha'),alpha));
+  const rT2=_gaPass2(rT,qT,GRGT.progs.ur,nx,ns,pr=>gl.uniform1f(kit.U(pr,'alpha'),alpha));
+  gl.deleteTexture(xT);gl.deleteTexture(rT);gl.deleteTexture(qT);xT=xT2;rT=rT2;
+  const rrN=_grDot(rT,rT,nx,ns);
+  GRGT.lastIter=it+1;GRGT.lastRes=Math.sqrt(rrN/(rr0||1));
+  if(rrN<=tol*tol*(rr0||1))break;
+  const beta=rrN/rr;
+  const pT2=_gaPass2(rT,pT,GRGT.progs.up,nx,ns,pr=>gl.uniform1f(kit.U(pr,'beta'),beta));
+  gl.deleteTexture(pT);pT=pT2;rr=rrN}
+ gl.deleteTexture(pT);gl.deleteTexture(dT);gl.deleteTexture(aT);
+ const out=_gaRead(xT,nx,ns);
+ GRGT.lastEngine='gpu';return out}
+function grgtSolveCpu(dip,cf,anchors,nx,ns,lam,am,iters,tol){
+ const N=nx*ns,am2=am*am;
+ const ata=(p,out)=>{out.fill(0);
+  for(let i=0;i<nx;i++)for(let j=0;j<ns;j++){
+   let acc=0;
+   const e1=(x,t)=>{const w=cf[x*ns+t],d=dip[x*ns+t];
+    return w*((p[(x+1)*ns+t]-p[x*ns+t])+d*(p[x*ns+Math.min(t+1,ns-1)]-p[x*ns+t]))};
+   const es=(x,t)=>lam*(p[x*ns+t-1]-2*p[x*ns+t]+p[x*ns+t+1]);
+   if(i<nx-1){const w=cf[i*ns+j],d=dip[i*ns+j];acc+=w*(-(1+d))*e1(i,j)}
+   if(i>0)acc+=cf[(i-1)*ns+j]*e1(i-1,j);
+   if(j>0&&i<nx-1){const w=cf[i*ns+j-1],d=dip[i*ns+j-1];acc+=w*d*e1(i,j-1)}
+   if(j<ns-2)acc+=lam*es(i,j+1);
+   if(j>0&&j<ns-1)acc+=-2*lam*es(i,j);
+   if(j>1)acc+=lam*es(i,j-1);
+   const k=i*ns+j;
+   if(anchors.f[k]>0.5)acc+=am2*p[k];
+   out[k]=acc}
+  return out};
+ const b=new Float32Array(N);for(let k=0;k<N;k++)if(anchors.f[k]>0.5)b[k]=am2*anchors.v[k];
+ const x=new Float32Array(N);for(let i=0;i<nx;i++)for(let j=0;j<ns;j++)x[i*ns+j]=j; /* x0=t ramp */
+ const r=new Float32Array(N),p=new Float32Array(N),q=new Float32Array(N);
+ ata(x,q);for(let k=0;k<N;k++){r[k]=b[k]-q[k];p[k]=r[k]}
+ let rr=0;for(let k=0;k<N;k++)rr+=r[k]*r[k];const rr0=rr;GRGT.lastIter=0;GRGT.lastRes=1;
+ for(let it=0;it<iters;it++){
+  ata(p,q);let pq=0;for(let k=0;k<N;k++)pq+=p[k]*q[k];
+  if(!(pq>0))break;
+  const al=rr/pq;
+  for(let k=0;k<N;k++){x[k]+=al*p[k];r[k]-=al*q[k]}
+  let rrN=0;for(let k=0;k<N;k++)rrN+=r[k]*r[k];
+  GRGT.lastIter=it+1;GRGT.lastRes=Math.sqrt(rrN/(rr0||1));
+  if(rrN<=tol*tol*(rr0||1))break;
+  const be=rrN/rr;for(let k=0;k<N;k++)p[k]=r[k]+be*p[k];rr=rrN}
+ GRGT.lastEngine='cpu';return x}
+function grgtMono(rgt,nx,ns){ /* per-trace cumulative max along samples */
+ for(let x=0;x<nx;x++){let m=rgt[x*ns];for(let y=1;y<ns;y++){const k=x*ns+y;
+  if(rgt[k]<m)rgt[k]=m;else m=rgt[k]}}
+ return rgt}
+function grgtCompute(data,nx,ns,picks,opt){ /* picks:[{x,t,value}]; returns {rgt,engine,iters,res} */
+ opt=opt||{};const lam=opt.lam||0.3,am=opt.am||8,iters=opt.iters||400,tol=opt.tol||1e-6;
+ const dip=gpuAttr('dip',data,nx,ns);
+ const cf=gpuAttr('sim',data,nx,ns);
+ const av=new Float32Array(nx*ns),af=new Float32Array(nx*ns);
+ let amUse=am;
+ if(picks&&picks.length){for(const p2 of picks){const i=Math.round(p2.x),j=Math.round(p2.t);
+   if(i>=0&&i<nx&&j>=0&&j<ns){av[i*ns+j]=p2.value;af[i*ns+j]=1}}}
+ else{amUse=0.5;for(let j=0;j<ns;j++){av[j]=j;af[j]=1}} /* weak first-trace anchor sets the scale */
+ let rgt;
+ try{rgt=grgtSolveGpu(dip,cf,{v:av,f:af},nx,ns,lam,amUse,iters,tol)}
+ catch(e){GRGT.lastErr=e;rgt=grgtSolveCpu(dip,cf,{v:av,f:af},nx,ns,lam,amUse,iters,tol)}
+ return {rgt:grgtMono(rgt,nx,ns),engine:GRGT.lastEngine,iters:GRGT.lastIter,res:GRGT.lastRes}}
 function _gaFir(sec,nx,ns,rows,mode,M){const gl=GATTR.kit.gl,kit=GATTR.kit;
  const w=rows[0].length,kd=new Float32Array(w*rows.length*4);
  for(let r=0;r<rows.length;r++)for(let i=0;i<w;i++)kd[(r*w+i)*4]=rows[r][i];
@@ -1242,7 +1412,7 @@ function drawSec(){
     const label=(fault?'F: ':'H: ')+it.name;const tw=ctx.measureText(label).width;let lx=px(f.x)+9;if(lx+tw>W-6){lx=px(f.x)-9-tw}const ly=py(rowOf(f.x,f.t))-9;
     ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(label,lx,ly);ctx.fillStyle='#fff';ctx.fillText(label,lx,ly);
   }
-  drawMLSec(ctx);
+  drawMLSec(ctx);drawRGTSec(ctx);
   ctx.restore();
   // axes
   ctx.fillStyle='#161a1f';ctx.fillRect(0,0,W,MT);ctx.fillRect(0,0,ML,H);
@@ -2322,6 +2492,19 @@ $('bTrkRun').onclick=()=>{if(!TRK.model){status('Load the tracker first.');retur
  const st=(r.stop.left!=null?' Stopped on the left at trace '+r.stop.left+' (match below the gate).':'')+(r.stop.right!=null?' Stopped on the right at trace '+r.stop.right+' (match below the gate).':'');
  TRK.note='Last run: '+n+' picks added to '+it.name+', gate '+gate.toFixed(2)+'.'+st;trkRender();status('Learned tracker: '+n+' picks added to '+it.name+'.'+st+' Undo restores the previous picks.')};
 $('bMl').onclick=async()=>{$('mlPan').style.display='flex';await mlListRemembered();mlRender();trkRender()};
+$('bRgt').onclick=async()=>{
+ if(!S.sec||!S.segy){status('Open a section first.');return}
+ if(RGTS.on&&RGTS.rgt&&RGTS.key===rgtKey()){RGTS.on=false;draw();status('RGT overlay off.');return}
+ const nx=S.sec.nx,ns=S.segy.ns;
+ status('RGT solving on the current section ('+nx+' traces)\u2026');
+ await new Promise(r=>setTimeout(r,30));
+ try{
+  const t0=performance.now();
+  const R=grgtCompute(S.sec.data,nx,ns,null,{});
+  RGTS.rgt=R.rgt;RGTS.nx=nx;RGTS.ns=ns;RGTS.key=rgtKey();RGTS.on=true;
+  RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;
+  draw();status('RGT ready ('+R.engine.toUpperCase()+', '+R.iters+' iters, '+Math.round(performance.now()-t0)+' ms, residual '+R.res.toExponential(1)+'). Contours on. Click RGT again to hide.')}
+ catch(e){status('RGT failed: '+(e&&e.message||e))}};
 $('bMlClose').onclick=()=>{$('mlPan').style.display='none'};
 $('mlPan').onclick=e=>{if(e.target.id==='mlPan')$('mlPan').style.display='none'};
 $('bMlLoad').onclick=()=>$('mlFile').click();
@@ -2338,6 +2521,46 @@ $('bMlRun').onclick=async()=>{
  catch(e){status(e.message==='cancel'?'ML run cancelled.':'ML run failed: '+e.message)}
  MLF.tok=null;$('bMlCancel').disabled=true;$('bMlRun').disabled=false};
 $('bMlCancel').onclick=()=>{if(MLF.tok)MLF.tok.cancel=true};
+const RGTS={rgt:null,nx:0,ns:0,on:false,key:'',engine:'',iters:0,res:0,levels:8};
+function rgtKey(){return S.type+':'+S.k+':'+S.sec.nx+':'+S.segy.ns}
+function drawRGTSec(ctx){
+ if(!RGTS.on||!RGTS.rgt||!S.sec)return;
+ const nx=S.sec.nx,ns=S.segy.ns;
+ if(RGTS.nx!==nx||RGTS.ns!==ns||RGTS.key!==rgtKey())return;   // overlay belongs to another section
+ const F=RGTS.rgt,dt=S.segy.dt;
+ let lo=Infinity,hi=-Infinity;for(let i=0;i<F.length;i++){const v=F[i];if(v<lo)lo=v;if(v>hi)hi=v}
+ if(!(hi>lo))return;
+ const nL=RGTS.levels,step=(hi-lo)/(nL+1);
+ ctx.save();ctx.setLineDash([7,5]);
+ const labelled=[];
+ for(let li=1;li<=nL;li++){
+  const L=lo+step*li;let labAt=null;
+  ctx.beginPath();
+  for(let x=0;x<nx-1;x++){
+   for(let y=0;y<ns-1;y++){
+    const v00=F[x*ns+y],v10=F[(x+1)*ns+y],v01=F[x*ns+y+1],v11=F[(x+1)*ns+y+1];
+    const pts=[];
+    const XE=(a,b2,xa,ya,xb,yb)=>{const f=(L-a)/(b2-a);pts.push([xa+(xb-xa)*f,ya+(yb-ya)*f])};
+    if((v00<L)!==(v10<L))XE(v00,v10,x,y,x+1,y);
+    if((v10<L)!==(v11<L))XE(v10,v11,x+1,y,x+1,y+1);
+    if((v01<L)!==(v11<L))XE(v01,v11,x,y+1,x+1,y+1);
+    if((v00<L)!==(v01<L))XE(v00,v01,x,y,x,y+1);
+    if(pts.length===2){seg(pts[0],pts[1])}
+    else if(pts.length===4){const c=(v00+v10+v01+v11)/4;
+     if((c<L)===(v00<L)){seg(pts[0],pts[3]);seg(pts[1],pts[2])}else{seg(pts[0],pts[1]);seg(pts[2],pts[3])}}}
+  }
+  function seg(a,b2){ctx.moveTo(px(a[0]),py(rowOf(a[0],a[1]*dt)));ctx.lineTo(px(b2[0]),py(rowOf(b2[0],b2[1]*dt)));
+   if(!labAt&&a[0]>nx*0.4&&a[0]<nx*0.6)labAt=[(a[0]+b2[0])/2,(a[1]+b2[1])/2]}
+  ctx.lineWidth=3.5;ctx.strokeStyle='#000';ctx.stroke();
+  ctx.lineWidth=1.5;ctx.strokeStyle='#fff';ctx.stroke();
+  if(labAt){const t='RGT '+L.toFixed(0);const X=px(labAt[0]),Y=py(rowOf(labAt[0],labAt[1]*dt));
+   ctx.setLineDash([]);ctx.font='bold 10px system-ui';ctx.textAlign='center';
+   ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(t,X,Y-4);ctx.fillStyle='#fff';ctx.fillText(t,X,Y-4);ctx.setLineDash([7,5])}
+ }
+ ctx.setLineDash([]);ctx.font='bold 11px system-ui';ctx.textAlign='right';
+ const t='RGT contours ('+nL+' levels, '+RGTS.engine+', '+RGTS.iters+' iters, res '+RGTS.res.toExponential(1)+')';
+ const tx=cv.width-8;ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(t,tx,32);ctx.fillStyle='#fff';ctx.fillText(t,tx,32);
+ ctx.restore()}
 function drawMLSec(ctx){
  if(!MLF.on||!MLF.prob||!S.sec)return;
  const s=S.segy,nx=S.sec.nx,ns=s.ns;
@@ -3814,6 +4037,32 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     S.attr='sim';$('attr').value='sim';renderImage();draw();c.info=$('attrInfo').textContent.slice(-14);
    }catch(e){c.err=e.message}
    window.ATTRGPU=c}
+  if(_tok.includes('rgt')&&!_tok.includes('attrgpu')){const c={};
+   try{
+    const nx=S.sec.nx,ns=S.segy.ns,data=S.sec.data;
+    const t0=performance.now();
+    const R=grgtCompute(data,nx,ns,null,{lam:1,am:8,iters:150,tol:1e-7});
+    c.ms=Math.round(performance.now()-t0);c.engine=R.engine;c.iters=R.iters;c.res=+R.res.toExponential(2);
+    let bad=0;for(let x=0;x<nx;x++)for(let y=1;y<ns;y++)if(R.rgt[x*ns+y]<R.rgt[x*ns+y-1]-1e-4)bad++;
+    c.monoViol=bad;
+    let lo=Infinity,hi=-Infinity;for(let i=0;i<R.rgt.length;i++){const v=R.rgt[i];if(v<lo)lo=v;if(v>hi)hi=v}
+    c.range=[+lo.toFixed(2),+hi.toFixed(2)];
+    /* GPU-vs-CPU solver agreement on a small crop with identical dip/cf inputs */
+    const cw=Math.min(48,nx),ch=Math.min(64,ns);
+    const crop=new Float32Array(cw*ch);for(let x=0;x<cw;x++)for(let y=0;y<ch;y++)crop[x*ch+y]=data[x*ns+y];
+    const dipC=gpuAttr('dip',crop,cw,ch),cfC=gpuAttr('sim',crop,cw,ch);
+    const av=new Float32Array(cw*ch),af=new Float32Array(cw*ch);
+    for(let j=0;j<ch;j++){av[j]=j;af[j]=1}
+    const an={v:av,f:af};
+    const g=grgtSolveGpu(dipC,cfC,an,cw,ch,1,0.5,150,1e-8);const iG=GRGT.lastIter,rG=GRGT.lastRes;
+    const u=grgtSolveCpu(dipC,cfC,an,cw,ch,1,0.5,150,1e-8);const iC=GRGT.lastIter,rC=GRGT.lastRes;
+    let mx=0;for(let i=0;i<g.length;i++){const d=Math.abs(g[i]-u[i]);if(d>mx)mx=d}
+    c.gcpu={maxDiff:+mx.toExponential(2),rel:+(mx/(ch-1)).toExponential(2),iG,rG:+rG.toExponential(2),iC,rC:+rC.toExponential(2)};
+   }catch(e){c.err=e.message}
+   window.RGT=c;
+   if(!c.err){const nx=S.sec.nx,ns=S.segy.ns;const R=grgtCompute(S.sec.data,nx,ns,null,{});
+    RGTS.rgt=R.rgt;RGTS.nx=nx;RGTS.ns=ns;RGTS.key=rgtKey();RGTS.on=true;RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;draw()}}
+  if(_tok.includes('mztest'))
   if(_tok.includes('mztest')){const c={};await ensureAff();
     addItem('horizon');const it=S.items[S.sel];it.name='MZ1';
     const s=S.segy,il=s.il0,xl=s.xl0;
