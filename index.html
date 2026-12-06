@@ -180,6 +180,14 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
    <button id="bMlRemember" disabled>Keep on this computer</button>
    <button id="bMlClose">Close</button>
   </div>
+  <h2 style="margin:14px 0 6px;font-size:15px">Learned horizon tracker (opt-in, local only)</h2>
+  <div id="trkBody" style="font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap"></div>
+  <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+   <button id="bTrkDemo">Load tracker (bundled demo / kept copy)</button>
+   <button id="bTrkRun">Track selected horizon on this section</button>
+   <button id="bTrkLearn">Learn from my picks on this section</button>
+   <button id="bTrkReset">Reset tracker</button>
+  </div>
  </div>
 </div>
 <input type="file" id="mlFile" accept=".json,.svml1.json" style="display:none">
@@ -1668,7 +1676,7 @@ if(!secExpectedOrigin())status('WARNING: unexpected origin '+location.origin+' -
 /* ===== ML faults panel (opt-in, local models only) ===== */
 const MLF={model:null,raw:null,info:null,prob:null,nx:0,ns:0,thr:0.55,on:false,tok:null,remembered:[]};
 function mlIdb(){return new Promise((res,rej)=>{const r=indexedDB.open('sv-ml',1);r.onupgradeneeded=()=>r.result.createObjectStore('models',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
-async function mlListRemembered(){try{const db=await mlIdb();MLF.remembered=await new Promise((res,rej)=>{const tx=db.transaction('models','readonly');const q=tx.objectStore('models').getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>rej(q.error)})}catch(e){MLF.remembered=[]}}
+async function mlListRemembered(){try{const db=await mlIdb();MLF.remembered=await new Promise((res,rej)=>{const tx=db.transaction('models','readonly');const q=tx.objectStore('models').getAll();q.onsuccess=()=>res((q.result||[]).filter(m=>m.id!=='tracker-current'));q.onerror=()=>rej(q.error)})}catch(e){MLF.remembered=[]}}
 async function mlRemember(){if(!MLF.info)return;try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').put({id:MLF.info.sha,name:MLF.info.name,json:MLF.raw,saved:new Date().toISOString()});tx.oncomplete=res;tx.onerror=()=>rej(tx.error)});await mlListRemembered();mlRender();status('Model kept on this computer (IndexedDB). It loads again next session.')}catch(e){status('Could not store the model: '+e.message)}}
 async function mlForget(id){try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').delete(id);tx.oncomplete=res;tx.onerror=()=>rej(tx.error)});await mlListRemembered();mlRender()}catch(e){status('Could not remove it: '+e.message)}}
 async function mlSha(t){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -1701,7 +1709,38 @@ function mlRender(){
    d.append(a,x);h.append(d)}
   b.append(h)}
  $('bMlRemember').disabled=!MLF.info}
-$('bMl').onclick=async()=>{$('mlPan').style.display='flex';await mlListRemembered();mlRender()};
+/* ===== learned tracker (task horizon-track): prior from a small learned model x waveform correlation; learning persists locally (IndexedDB id tracker-current) ===== */
+const TRK={model:null,note:'',src:''};
+const trkSer=()=>JSON.stringify(TRK.model,(k,v)=>k==='_trk'?undefined:v);
+async function trkSave(){try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').put({id:'tracker-current',name:TRK.model.name,json:trkSer(),saved:new Date().toISOString()});tx.oncomplete=res;tx.onerror=()=>rej(tx.error)})}catch(e){TRK.note='Could not keep the tracker: '+e.message}}
+async function trkLoadKept(){try{const db=await mlIdb();const r=await new Promise((res,rej)=>{const q=db.transaction('models','readonly').objectStore('models').get('tracker-current');q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)});return r||null}catch(e){return null}}
+function trkRender(){const m=TRK.model;$('trkBody').textContent=m?('Tracker: '+m.name+'\nSource: '+TRK.src+(m.learn?'\nLearned so far: '+m.learn.rounds+' round(s), '+m.learn.pairs+' adjacent-trace pick pairs (kept on this computer, reused next session)':'\nNot yet fine-tuned on your picks')+'\nNotice: '+(m.notice||'')+(TRK.note?'\n'+TRK.note:'')):('No tracker loaded.'+(TRK.note?'\n'+TRK.note:'')+'\nHow it works: you pick a horizon by hand on a few traces, tap Learn, then Track. The model proposes the next-trace shift; the waveform match keeps it honest. Tracking stops where the match is below the gate, and it never overwrites picks without an undo.')}
+function trkPicks(){ /* picks of the selected horizon on the current section as Float32Array(nx) in samples, NaN where none */
+ const s=S.segy,d=S.sec,it=S.items[S.sel];if(!it||it.kind!=='horizon'||!d||!s)return null;
+ const out=new Float32Array(d.nx).fill(NaN);let n=0;
+ const idxOf=new Map();for(let x=0;x<d.nx;x++)idxOf.set(S.type==='il'?xlNum(x):ilNum(x),x);
+ for(const p of it.points){if(S.type==='il'?p.il!==ilNum(S.k):p.xl!==xlNum(S.k))continue;const x=idxOf.get(S.type==='il'?p.xl:p.il);if(x==null)continue;out[x]=(p.t-fsh(x))/s.dt;n++}
+ return n?out:null}
+async function trkUse(txt,src){const m=SVML.parse(txt);if(m.task!=='horizon-track')throw new Error('That file is not a tracker model.');TRK.model=m;TRK.src=src;TRK.note='';SVML.trkPrep(m);trkRender()}
+$('bTrkDemo').onclick=async()=>{try{const k=await trkLoadKept();if(k){await trkUse(k.json,'this computer (saved '+k.saved.slice(0,10)+')');status('Tracker restored from this computer.');return}
+  const t=await (await fetch('models/tracker_tiny.svml1.json',{cache:'no-store'})).text();await trkUse(t,'bundled demo (trained on synthetic data, license-clean)');status('Demo tracker loaded.')}catch(e){TRK.note='Load failed: '+e.message;trkRender()}};
+$('bTrkReset').onclick=async()=>{try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').delete('tracker-current');tx.oncomplete=res;tx.onerror=()=>rej(tx.error)})}catch(e){}TRK.model=null;TRK.note='Kept tracker removed.';trkRender()};
+$('bTrkLearn').onclick=async()=>{if(!TRK.model){status('Load the tracker first.');return}
+ const pk=trkPicks();if(!pk){status('Select a horizon that has picks on this section first.');return}
+ try{const r=SVML.fitTracker(TRK.model,S.sec.data,S.sec.nx,S.segy.ns,pk,{epochs:60,lr:0.1,anchor:0.3});await trkSave();trkRender();status('Tracker learned from '+r.pairs+' adjacent-trace pick pairs (round '+r.rounds+'); kept on this computer.')}
+ catch(e){TRK.note=e.message;trkRender();status('Learn: '+e.message)}};
+$('bTrkRun').onclick=()=>{if(!TRK.model){status('Load the tracker first.');return}
+ const it=S.items[S.sel];const pk=trkPicks();if(!pk){status('Select a horizon and place at least one pick on this section as the seed.');return}
+ const s=S.segy,d=S.sec,o=trkOpts();let xs=-1;const idx=[];for(let x=0;x<d.nx;x++)if(!isNaN(pk[x]))idx.push(x);xs=idx[idx.length>>1];
+ const gate=Math.max(0.3,o.gate||0.5);
+ const r=SVML.trackLearned(TRK.model,d.data,d.nx,s.ns,xs,pk[xs],gate,0.3);
+ const prev=it.points.slice();let n=0;
+ for(let x=0;x<d.nx;x++){if(isNaN(r.t[x])||(x%o.stride!==0&&x!==xs)||!isNaN(pk[x]))continue;
+  const p={t:Math.round(r.t[x]*s.dt*10)/10+fsh(x),stick:0};p.t=Math.round((r.t[x]*s.dt+fsh(x))*10)/10;if(S.type==='il'){p.il=ilNum(S.k);p.xl=xlNum(x)}else{p.xl=xlNum(S.k);p.il=ilNum(x)}putPick(it,p);n++}
+ S.undo.push({op:'snapshot',item:it,prev});afterEdit();
+ const st=(r.stop.left!=null?' Stopped on the left at trace '+r.stop.left+' (match below the gate).':'')+(r.stop.right!=null?' Stopped on the right at trace '+r.stop.right+' (match below the gate).':'');
+ TRK.note='Last run: '+n+' picks added to '+it.name+', gate '+gate.toFixed(2)+'.'+st;trkRender();status('Learned tracker: '+n+' picks added to '+it.name+'.'+st+' Undo restores the previous picks.')};
+$('bMl').onclick=async()=>{$('mlPan').style.display='flex';await mlListRemembered();mlRender();trkRender()};
 $('bMlClose').onclick=()=>{$('mlPan').style.display='none'};
 $('mlPan').onclick=e=>{if(e.target.id==='mlPan')$('mlPan').style.display='none'};
 $('bMlLoad').onclick=()=>$('mlFile').click();
@@ -3018,6 +3057,22 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     if(_tok.includes('surfsec')){S.type='il';S.k=27;S.ilK=27;await showSection(true)}
     else if(_tok.includes('surf3d')){S.show.sf=true;setView('3d');await ensure3D();draw()}
     else if(_tok.includes('surfmap')){setView('map');if(!S.slice)await loadSlice(500);draw()}}
+  if(_tok.includes('lrntest')){const c={};
+    if(!window.SVML)await new Promise(r=>{const t2=setInterval(()=>{if(window.SVML){clearInterval(t2);r()}},50);setTimeout(r,3000)});
+    try{S.type='il';S.k=30;S.ilK=30;await showSection(true);
+     S.items=[];S.sel=-1;addItem('horizon');const it=S.items[S.sel];$('trkMin').value=0;$('trkJump').value=6;$('trkStrideXL').value=1;$('trkGate').value=0;
+     trackSection(45,400);const full=trkPicks();const nx=S.sec.nx,ns=S.segy.ns;c.classicalN=full?full.reduce((a,v)=>a+(isNaN(v)?0:1),0):0;
+     /* user keeps only traces 35..55 */
+     const keep=new Set();for(let x=35;x<=55;x++)keep.add(x);const xl2x=new Map();for(let x=0;x<nx;x++)xl2x.set(xlNum(x),x);
+     it.points=it.points.filter(p=>keep.has(xl2x.get(p.xl)));c.userPicks=it.points.length;
+     const t=await (await fetch('models/tracker_tiny.svml1.json',{cache:'no-store'})).text();await trkUse(t,'test');
+     $('bTrkLearn').click();await new Promise(r=>setTimeout(r,800));c.learned=TRK.model.learn;
+     TRK.model=null;const k=await trkLoadKept();c.keptRounds=k?JSON.parse(k.json).learn.rounds:null;
+     await trkUse(k.json,'kept');$('bTrkRun').click();
+     const got=trkPicks();let n=0,w1=0,w3=0;for(let x=0;x<nx;x++)if(!isNaN(got[x])&&!isNaN(full[x])){n++;const e=Math.abs(got[x]-full[x]);if(e<=1)w1++;if(e<=3)w3++}
+     c.learnedTrack={n,within1:w1,within3:w3,of:c.classicalN};c.note=TRK.note;
+    }catch(e){c.err=e.message}
+    window.LRNCHK=c;if(_tok.includes('lrnpan')){$('mlPan').style.display='flex';mlRender();trkRender()}}
   if(_tok.includes('mltest')){const c={};
     if(!window.SVML)await new Promise(r=>{const t2=setInterval(()=>{if(window.SVML){clearInterval(t2);r()}},50);setTimeout(r,3000)});
     if(!window.SVML){c.err='ml.js not loaded';window.MLCHK=c}
