@@ -2,6 +2,20 @@
 <html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-src 'none'; object-src 'none'; base-uri 'none'">
+<script>
+/* Security bootstrap: wraps every network-capable API before any app code runs, so every call is logged. */
+window.SEC={log:[],viol:[],version:'2026-12-06a',sha:null};
+(function(){
+ function same(u){try{var x=new URL(u,location.href);if(x.origin===location.origin)return true;if(location.origin==='null')return x.protocol==='file:';return false}catch(e){return false}}
+ function rec(kind,u){var e={t:new Date().toISOString(),kind:kind,url:String(u)};e.ok=same(u);SEC.log.push(e);if(!e.ok)SEC.viol.push(e)}
+ if(window.fetch){var of=window.fetch;window.fetch=function(u){rec('fetch',typeof u==='string'?u:(u&&u.url));return of.apply(this,arguments)}}
+ var oo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){rec('xhr',u);return oo.apply(this,arguments)};
+ if(window.WebSocket){var OW=window.WebSocket;window.WebSocket=function(u){rec('websocket',u);return new OW(u,arguments[1])}}
+ if(navigator.sendBeacon){var ob=navigator.sendBeacon;navigator.sendBeacon=function(u,d){rec('beacon',u);return ob.call(navigator,u,d)}}
+ document.addEventListener('securitypolicyviolation',function(e){SEC.viol.push({t:new Date().toISOString(),kind:'csp-blocked',url:e.blockedURI||e.sourceFile||'',directive:e.violatedDirective||''})});
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Seismic Viewer MVP</title>
 <style>
@@ -39,6 +53,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 <header>
   <h1 id="t_title">Seismic Viewer MVP</h1>
   <button id="bOpen"></button>
+  <button id="bSec" title="Security and privacy: what this page loads, stores and sends, plus a pinned offline copy">Security</button>
   <button id="bDemo"></button>
   <button id="bDemo2" title="Generated 2D line cut from the synthetic demo cube (real SEG-Y bytes, position only in the CDP header word)">Demo 2D line</button>
   <input type="file" id="file" hidden accept=".sgy,.segy,.SGY,.SEGY,*/*">
@@ -152,6 +167,17 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 </main>
 <div id="status"></div>
 
+<div id="secPan" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99;align-items:center;justify-content:center">
+ <div style="background:var(--panel);border:1px solid var(--line);border-radius:8px;max-width:740px;width:92vw;max-height:84vh;overflow:auto;padding:14px 16px">
+  <h2 style="margin:0 0 8px;font-size:15px">Security and privacy</h2>
+  <div id="secBody" style="font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;color:var(--txt)"></div>
+  <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+   <button id="bSecOff">Download pinned offline copy</button>
+   <button id="bSecWipe">Clear all local data</button>
+   <button id="bSecClose">Close</button>
+  </div>
+ </div>
+</div>
 <script>
 'use strict';
 /* ---------- i18n ---------- */
@@ -1520,7 +1546,8 @@ function stateObj(){return {version:1,file:S.segy?{name:S.segy.file.name,size:S.
 function autosave(){if(!S.fileKey)return;try{localStorage.setItem(S.fileKey,JSON.stringify(stateObj()))}catch(e){}}
 function restoreAuto(){try{const j=localStorage.getItem(S.fileKey);if(j)applyState(JSON.parse(j))}catch(e){}}
 function applyState(o){S.rev++;S.volR=null;S.vol=null;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],cut:i.cut||false,stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));if(o.vol){const byN=n=>{const it=S.items.find(i=>i.kind==='horizon'&&i.name===n);return it?it.id:0};S.vol={topId:byN(o.vol.topName),baseId:o.vol.baseName?byN(o.vol.baseName):0,contact:o.vol.contact,v:o.vol.v,vu:o.vol.vu,tu:o.vol.tu,useVel:o.vol.useVel||false}};S.sel=S.items.length?0:-1;renderItems()}
-function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+function saveBlob(name,blob){if(!confirm('Download '+name+' ('+(blob.size/1024).toFixed(1)+' KB) to this computer?\nNothing is uploaded anywhere.'))return false;const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);return true}
+function download(name,text,type){return saveBlob(name,new Blob([text],{type}))}
 function csv(){
   const rows=['kind,name,stick,inline,crossline,twt_ms'];
   const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
@@ -1541,6 +1568,57 @@ function setLang(l){
   $('pal').value=sel;
   updateInfo();renderItems();resize()}
 function setMode(m){S.mode=m;for(const [id,k] of [['mPick','pick'],['mPan','pan'],['mErase','erase'],['mTrack','track'],['mTrack3','track3']])$(id).classList.toggle('on',m===k);cv.style.cursor=m==='pan'?'grab':m==='erase'?'not-allowed':'crosshair'}
+/* ===== Security panel ===== */
+function secExpectedOrigin(){const o=location.origin;return o==='https://hartmangal.github.io'||o==='null'||/^https?:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(o)}
+async function secSha(){if(SEC.sha)return SEC.sha;const t=await (await fetch(location.href,{cache:'no-store'})).text();const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));SEC.sha=[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('');return SEC.sha}
+async function secShow(){
+ const b=$('secBody');const L=[];
+ const o=location.origin;
+ L.push('This page');
+ L.push('  Origin: '+(o==='null'?'local file (file://)':o));
+ L.push('  Origin check: '+(secExpectedOrigin()?'expected':'UNEXPECTED - this may be a copy hosted somewhere else. Do not open seismic data here.'));
+ L.push('  Window: '+(window.self===window.top?'standalone (not embedded in another page)':'EMBEDDED inside another page (iframe) - treat as untrusted'));
+ L.push('  Build version: '+SEC.version);
+ L.push('  SHA-256 of this file: (computing…)');
+ L.push('');
+ L.push('Storage');
+ let sw='unavailable';try{const r=await navigator.serviceWorker.getRegistrations();sw=r.length?r.map(x=>x.scope).join(', '):'none registered'}catch(e){}
+ L.push('  Service workers: '+sw);
+ let ls='unavailable';try{const ks=Object.keys(localStorage);ls=ks.length?ks.map(k=>'    '+k+' ('+(localStorage.getItem(k)||'').length+' chars)').join('\n'):'    (empty)'}catch(e){}
+ L.push('  localStorage:\n'+ls);
+ L.push('  Cloud mode: not present in this build. All processing and storage stay on this computer; nothing is uploaded.');
+ L.push('');
+ L.push('Network');
+ const res=performance.getEntriesByType('resource').map(r=>'    '+(r.initiatorType||'?')+' '+r.name);
+ L.push('  Resources loaded ('+res.length+'):');L.push(res.join('\n')||'    none');
+ L.push('  Calls made by the page ('+SEC.log.length+'):');
+ L.push(SEC.log.map(e=>'    '+e.t.slice(11,19)+' '+e.kind+' '+e.url+(e.ok?'':'  <-- CROSS-ORIGIN (blocked by policy)')).join('\n')||'    none');
+ L.push('  Blocked / violations ('+SEC.viol.length+'):');
+ L.push(SEC.viol.map(e=>'    '+e.t.slice(11,19)+' '+(e.kind||'')+' '+(e.url||'')+' '+(e.directive||'')).join('\n')||'    none');
+ L.push('');
+ L.push('Limits of this check');
+ L.push('  This panel cannot detect browser extensions, malware or screen recorders on this computer, or observers of the HTTPS connection used to load the page from GitHub Pages.');
+ L.push('  The Content-Security-Policy is delivered as a meta tag because GitHub Pages does not allow custom HTTP headers; header-only rules (frame-ancestors, report-uri) therefore cannot be set.');
+ b.textContent=L.join('\n');
+ $('secPan').style.display='flex';
+ secSha().then(x=>{b.textContent=b.textContent.replace('SHA-256 of this file: (computing…)','SHA-256 of this file: '+x)}).catch(e=>{b.textContent=b.textContent.replace('SHA-256 of this file: (computing…)','SHA-256 of this file: unavailable here ('+(e.message||e)+')')})}
+async function secOffline(){
+ try{
+  status('Building offline copy…');
+  const [html,qc,gc]=await Promise.all([fetch(location.href,{cache:'no-store'}).then(r=>r.text()),fetch('qi.js',{cache:'no-store'}).then(r=>r.text()),fetch('geoproj-io.js',{cache:'no-store'}).then(r=>r.text())]);
+  let sha='unknown';try{sha=await secSha()}catch(e){}
+  const stamp='<!-- seismic-viewer offline copy | build '+SEC.version+' | sha256 of source index.html: '+sha+' | generated '+new Date().toISOString()+' -->\n';
+  let out=html.replace(/<script src="qi\.js"[^>]*><\/script>/,'<script>\n'+qc+'\n<\/script>').replace(/<script src="geoproj-io\.js"[^>]*><\/script>/,'<script>\n'+gc+'\n<\/script>');
+  if(out===html)throw new Error('could not inline the script files');
+  if(!saveBlob('seismic-viewer-offline-'+SEC.version+'.html',new Blob([stamp+out],{type:'text/html'}))){status('Download cancelled.');return}
+  status('Offline copy saved: fully self-contained, no network needed.')
+ }catch(e){alert('Offline copy failed: '+e.message);status('Offline copy failed: '+e.message)}}
+$('bSec').onclick=secShow;
+$('bSecClose').onclick=()=>{$('secPan').style.display='none'};
+$('secPan').onclick=e=>{if(e.target.id==='secPan')$('secPan').style.display='none'};
+$('bSecOff').onclick=secOffline;
+$('bSecWipe').onclick=()=>{if(confirm('Delete ALL data this page stored on this computer (autosaves in localStorage)? The page then reloads.')){try{localStorage.clear()}catch(e){}location.reload()}};
+if(!secExpectedOrigin())status('WARNING: unexpected origin '+location.origin+' - this may be a copy. Check the Security panel before opening data.');
 $('bOpen').onclick=()=>$('file').click();
 $('file').onchange=e=>{if(e.target.files[0])loadFile(e.target.files[0])};
 $('bDemo').onclick=()=>loadFile(makeDemoSegy());
@@ -2204,7 +2282,7 @@ async function projLoadFromManifest(man,z){
   if(a)await loadFile(a.file);
   projRender();return man}
 $('projName').onchange=e=>{PROJ.name=e.target.value||'Untitled project'};
-$('projSave').onclick=async()=>{try{status('Building project file…');const {blob}=await projBuild();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=projSafe(PROJ.name)+'.seisproj';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);status('Project saved ('+PROJ.datasets.length+' datasets, '+(blob.size/1048576).toFixed(1)+' MB). Nothing was uploaded.')}catch(e){console.error(e);status('Project save failed: '+e.message)}};
+$('projSave').onclick=async()=>{try{status('Building project file…');const {blob}=await projBuild();if(!saveBlob(projSafe(PROJ.name)+'.seisproj',blob)){status('Download cancelled.');return}status('Project saved ('+PROJ.datasets.length+' datasets, '+(blob.size/1048576).toFixed(1)+' MB). Nothing was uploaded.')}catch(e){console.error(e);status('Project save failed: '+e.message)}};
 $('projOpen').onclick=()=>$('projFile').click();
 $('projFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;try{status('Opening project…');await projLoadBlob(f);status('Project opened: '+PROJ.name)}catch(er){console.error(er);status('Cannot open project: '+er.message)}};
 $('projNew').onclick=async()=>{PROJ.datasets=[];PROJ.active=null;PROJ.name='Untitled project';PROJ.crs=crsDefault();S.segy=null;S.sec=null;S.items=[];S.sel=-1;S.img=null;S.fileKey='';updateInfo();renderItems();draw();projRender();status('New empty project')};
@@ -2315,7 +2393,7 @@ async function exportBuild(){
   T.push('','GENERAL IMPORT STEPS (not tested in Petrel)','1. Create or open a Petrel project and set its CRS to the CRS named above.','2. Seismic: import the .sgy file(s) from seismic/ as SEG-Y. Confirm the header byte positions in the preview.','3. Wells: import the .las file(s), then deviation and tops text files from wells/.','4. Horizons and faults: import the .xyz files from horizons/ and faults/ as ASCII points. Import the .zmap files from grids/ as ZMAP+ surfaces.','5. Shapefiles: import from shapefiles/ and polygons_lines/ as GIS/shapefile or ASCII data.','6. Compare one imported item against the viewer on screen to confirm position and time.');
   add('README.txt',T8(T.join('\n')+'\n'));
   return {blob:await zipBuild(files),n:files.length,warn,names:files.map(f=>f.name),readme:T.join('\n')}}
-$('projExport').onclick=async()=>{try{if(!PROJ.datasets.length){status('Nothing to export: the project is empty.');return}status('Building exchange files…');const r=await exportBuild();const a=document.createElement('a');a.href=URL.createObjectURL(r.blob);a.download=projSafe(PROJ.name)+'_exchange_files.zip';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);status('Exported '+r.n+' files (zip, with README). Nothing was uploaded.'+(r.warn.length?' Warnings are listed in the README.':''))}catch(e){console.error(e);status('Export failed: '+e.message)}};
+$('projExport').onclick=async()=>{try{if(!PROJ.datasets.length){status('Nothing to export: the project is empty.');return}status('Building exchange files…');const r=await exportBuild();if(!saveBlob(projSafe(PROJ.name)+'_exchange_files.zip',r.blob)){status('Download cancelled.');return}status('Exported '+r.n+' files (zip, with README). Nothing was uploaded.'+(r.warn.length?' Warnings are listed in the README.':''))}catch(e){console.error(e);status('Export failed: '+e.message)}};
 const CV={from:{kind:'itm'},to:{kind:'wgs84'}};
 function cvPickers(){crsPicker($('cvFromHost'),()=>CV.from,v=>{CV.from=v||{kind:'utm',zone:36}},null);crsPicker($('cvToHost'),()=>CV.to,v=>{CV.to=v||{kind:'wgs84'}},null)}
 $('cvGo').onclick=()=>{try{const o=crsConvert(CV.from,CV.to,+$('cvX').value,+$('cvY').value);$('cvOut').textContent='From '+crsLabel(CV.from)+' to '+crsLabel(CV.to)+': '+o[0].toFixed(CV.to.kind==='wgs84'?7:3)+', '+o[1].toFixed(CV.to.kind==='wgs84'?7:3)}catch(e){$('cvOut').textContent='Error: '+e.message}};
@@ -2452,7 +2530,7 @@ async function wellTie(id,keepScroll){
       wnote='Well-tie wavelet: least squares from the reflectivity (with the current bulk shift of '+T.shift+' ms applied) and the seismic in '+T.tA+' to '+T.tB+' ms, stabilisation '+T.wlam+'%. It also absorbs any time-depth error, noise and processing effects, and it is fitted to the same window it is tested on, so the match is optimistic. Honest check: wavelet estimated on '+T.tA+' to '+mid+' ms, tested on '+mid+' to '+T.tB+' ms: correlation '+WV.valid.toFixed(3)+'. Polarity box is ignored (absorbed in the wavelet).'}
     const WS=WV?wavStats(WV.w,dtq):wavStats((()=>{const r=ricker(T.fpeak,dtq,T.wlen);return r})(),dtq);window.WAVINFO={src:T.wsrc,dom:+WS.dom.toFixed(1),band6:[+WS.f3lo.toFixed(1),+WS.f3hi.toFixed(1)],phase:+WS.phase.toFixed(1),peakLag:WS.peakLag,valid:WV&&WV.valid!=null?+WV.valid.toFixed(3):null};
     const wplot=WV?WV.w:ricker(T.fpeak,dtq,T.wlen);tieWavDraw(q('#tWv'),wplot,dtq,WS,T.wsrc);
-    q('#tWx').onclick=()=>{const hwq=(wplot.length-1)/2;let csv='time_ms,amplitude\n';for(let i=0;i<wplot.length;i++)csv+=((i-hwq)*dtq)+','+wplot[i]+'\n';const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='wavelet.csv';a.click()};
+    q('#tWx').onclick=()=>{const hwq=(wplot.length-1)/2;let csv='time_ms,amplitude\n';for(let i=0;i<wplot.length;i++)csv+=((i-hwq)*dtq)+','+wplot[i]+'\n';download('wavelet.csv',csv,'text/csv')};
     const wInfoTxt=' Wavelet: '+(T.wsrc==='ricker'?'Ricker '+T.fpeak+' Hz':T.wsrc==='stat'?'statistical':'from well tie')+', dominant '+WS.dom.toFixed(0)+' Hz (-6 dB band '+WS.f3lo.toFixed(0)+' to '+WS.f3hi.toFixed(0)+' Hz), phase rotation about '+WS.phase.toFixed(0)+' deg, peak at '+WS.peakLag+' ms. '+wnote;
     const syn0=R.syn,tt=R.t;const shifted=tt.map(t=>lerpAt(tt,syn0,t-T.shift)).map((v,i)=>(tt[i]-T.shift<tt[0]||tt[i]-T.shift>tt[tt.length-1])?0:v);
     const x0=xcorrBest(syn0,sa,P.dtms,T.lag,tt,T.tA,T.tB),x1=xcorrBest(shifted,sa,P.dtms,T.lag,tt,T.tA,T.tB);
