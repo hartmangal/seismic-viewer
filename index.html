@@ -132,7 +132,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   </section>
   <section id="panelTool">
     <h2 id="t_tool"></h2>
-    <div class="row"><button id="mPick"></button><button id="mPan"></button><button id="mErase"></button></div>
+    <div class="row"><button id="mPick"></button><button id="mPan"></button><button id="mErase"></button><button id="mGrab" title="Grab a pick of the selected item and drag it to a new time or trace (section view, time domain)">Grab</button></div>
     <div class="row" style="margin-top:6px"><button id="mTrack">Auto-track</button><button id="mTrack3">Auto-track 3D</button></div>
     <div class="row"><label><input type="checkbox" id="snap"> Snap picks to peak/trough</label></div>
     <div class="row"><label>Max jump (samples/trace)</label><input type="number" id="trkJump" value="4" min="1" max="30" style="width:56px"></div>
@@ -631,14 +631,15 @@ function drawSec(){
     const here=ptsHere(it);if(!here.length)continue;
     let groups;
     if(fault){groups={};for(const h of here){(groups[h.p.stick]=groups[h.p.stick]||[]).push(h)}groups=Object.values(groups)}
-    else{groups=[here.slice().sort((a,b)=>a.x-b.x)]}
+    else{const gb={};for(const h of here){const br=h.p.branch||0;(gb[br]=gb[br]||[]).push(h)}groups=Object.values(gb).map(g2=>g2.sort((a,b)=>a.x-b.x))}
     for(const gp of groups){
       if(gp.length>1){
         ctx.beginPath();gp.forEach((h,i)=>ctx[i?'lineTo':'moveTo'](px(h.x),py(rowOf(h.x,h.t))));
         ctx.setLineDash(fault?[9,6]:[]);ctx.lineWidth=5;ctx.strokeStyle='#000';ctx.stroke();
         ctx.lineWidth=2.5;ctx.strokeStyle=it.color;ctx.stroke();ctx.setLineDash([]);
       }
-      for(const h of gp)marker(ctx,it.marker,px(h.x),py(rowOf(h.x,h.t)),n===S.sel?6:5,it.color,fault);
+      for(const h of gp){marker(ctx,it.marker,px(h.x),py(rowOf(h.x,h.t)),n===S.sel?6:5,it.color,fault);
+        if((h.p.branch||0)>0){const bx=px(h.x)+7,by=py(rowOf(h.x,h.t))-7;ctx.font='bold 9px system-ui';ctx.textAlign='left';ctx.lineWidth=2.5;ctx.strokeStyle='#000';ctx.strokeText('Z'+(h.p.branch+1),bx,by);ctx.fillStyle=it.color;ctx.fillText('Z'+(h.p.branch+1),bx,by)}}
     }
     // label at first point
     const f=here[0];ctx.font='bold 12px system-ui';ctx.textAlign='left';
@@ -1096,13 +1097,10 @@ function faultBarriers(tms){ /* active barrier lines at a given TWT (ms); null w
   return out.length?out:null}
 function sideMaskOf(barr,af,a,b){const xy=aff2xy(af,a,b);let m=0;barr.forEach((B,i)=>{m|=barrSide(B.L,xy[0],xy[1])<<i});return m}
 /* horizon gridding (inverse distance weighting, local) */
-function gridHorizon(it,gx,gy){
-  const s=S.segy;const key=it.id+':'+S.rev+':'+gx+'x'+gy+':'+cutFaults().map(f=>f.id).join('-');
+function gridFromPoints(P,key,gx,gy){
   S.gridCache=S.gridCache||{};if(S.gridCache[key])return S.gridCache[key];
-  const m=new Map();
-  for(const p of it.points)m.set(p.il+','+p.xl,{a:(p.il-s.il0)/s.ilStep,b:(p.xl-s.xl0)/s.xlStep,t:p.t});
-  const P=[...m.values()];if(P.length<3){S.gridCache[key]=null;return null}
-  const maxd=0.3*Math.hypot(s.nIL,s.nXL);let opts=null;
+  if(P.length<3){S.gridCache[key]=null;return null}
+  const s=S.segy;const maxd=0.3*Math.hypot(s.nIL,s.nXL);let opts=null;
   {const tm=P.reduce((x,q)=>x+q.t,0)/P.length,barr=faultBarriers(tm);
    if(barr){for(const q of P)q.sb=sideMaskOf(barr,s.aff,q.a,q.b);opts={barr,af:s.aff}}}
   const {v,mn,mx}=idwGrid(P,s.nIL,s.nXL,gx,gy,maxd,opts);
@@ -1110,6 +1108,26 @@ function gridHorizon(it,gx,gy){
   const r={gx,gy,v,mn,mx};S.gridCache[key]=r;
   const ks=Object.keys(S.gridCache);if(ks.length>24)delete S.gridCache[ks[0]];
   return r}
+function gridHorizonMZ(it,gx,gy){
+  const s=S.segy;const byBr=new Map();
+  for(const p of it.points){const br=p.branch||0;if(!byBr.has(br))byBr.set(br,new Map());byBr.get(br).set(p.il+','+p.xl,{a:(p.il-s.il0)/s.ilStep,b:(p.xl-s.xl0)/s.xlStep,t:p.t})}
+  const out=[];
+  for(const [br,m] of [...byBr.entries()].sort((x,y)=>x[0]-y[0])){
+    const key=it.id+':'+S.rev+':'+gx+'x'+gy+':'+cutFaults().map(f=>f.id).join('-')+':b'+br;
+    const gr=gridFromPoints([...m.values()],key,gx,gy);if(gr)out.push({br,gr})}
+  return out}
+function gridHorizon(it,gx,gy){
+  const mz=gridHorizonMZ(it,gx,gy);const z0=mz.find(e=>e.br===0)||mz[0];return z0?z0.gr:null}
+function smoothItem(it){
+  if(it.points.length<4){status('Smooth needs at least 4 picks.');return}
+  const prev=it.points.slice();
+  const byBr=new Map();for(const p of it.points){const b=p.branch||0;if(!byBr.has(b))byBr.set(b,[]);byBr.get(b).push(p)}
+  const newT=new Map();
+  for(const pts of byBr.values())for(const p of pts){
+    let sw=0,st=0;for(const q of pts){if(q===p)continue;const d2=(q.il-p.il)*(q.il-p.il)+(q.xl-p.xl)*(q.xl-p.xl);const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t}
+    if(sw>0)newT.set(p,p.t+(st/sw-p.t)*0.5)}
+  it.points=it.points.map(p=>newT.has(p)?{...p,t:newT.get(p)}:p);
+  S.undo.push({op:'snapshot',item:it,prev});afterEdit();status('Smoothed '+it.name+' (one pass, 50% toward the local average). Undo restores.')}
 function gridImg(gr){
   const c=document.createElement('canvas');c.width=gr.gx;c.height=gr.gy;const g=c.getContext('2d');const im=g.createImageData(gr.gx,gr.gy);
   const L=PALS.civ;const span=(gr.mx-gr.mn)||1;
@@ -1308,8 +1326,9 @@ function draw3D(){
   // horizon surfaces
   const surf=[];var surfF=0;
   if(S.show.sf)for(const it of S.items){if(it.kind!=='horizon'||it.visible===false)continue;
-    const G=26,gr=gridHorizon(it,G,G);if(!gr)continue;surf.push(it);
+    const G=26,sheets=gridHorizonMZ(it,G,G);if(!sheets.length)continue;surf.push(it);
     const rgb=hex(it.color);
+    for(const sh of sheets){const gr=sh.gr;
     const vert=(i,j)=>{const t=gr.v[j*G+i];if(isNaN(t))return null;
       const xi=i/(G-1)*(s.nXL-1),yi=j/(G-1)*(s.nIL-1);return P(U(fxI(xi)),V(fyI(yi)),Z(ftI(t/s.dt)))};
     for(let j=0;j<G-1;j++)for(let i=0;i<G-1;i++){
@@ -1317,7 +1336,7 @@ function draw3D(){
       const tm=(gr.v[j*G+i]-gr.mn)/((gr.mx-gr.mn)||1),k=0.78+0.4*(1-tm);
       const col='rgba('+Math.min(255,rgb[0]*k|0)+','+Math.min(255,rgb[1]*k|0)+','+Math.min(255,rgb[2]*k|0)+',0.7)';
       tris.push({fill:col,d:[v[0],v[1],v[2]],z:(v[0][2]+v[1][2]+v[2][2])/3});
-      tris.push({fill:col,d:[v[0],v[2],v[3]],z:(v[0][2]+v[2][2]+v[3][2])/3})}}
+      tris.push({fill:col,d:[v[0],v[2],v[3]],z:(v[0][2]+v[2][2]+v[3][2])/3})}}}
   if(S.show.sf)for(const it of S.items){if(it.kind!=='fault'||it.visible===false)continue;
     const sf=faultSurface(it);if(!sf.ok)continue;
     const rgb=hex(it.color),sv=sf.verts,sT=sf.tris;
@@ -1495,9 +1514,10 @@ function addPoint(p){
   try{if(window.SV)SV._pick(p)}catch(e){}
   const it=S.items[S.sel];if(!it){status(T('noitem'));return}
   p.stick=it.stick||0;
-  // horizon: one pick per trace; replace
+  // horizon: one pick per trace per multi-Z branch; replace within the branch
   if(it.kind==='horizon'){
-    const old=it.points.findIndex(q=>q.il===p.il&&q.xl===p.xl);
+    p.branch=it.branch||0;
+    const old=it.points.findIndex(q=>q.il===p.il&&q.xl===p.xl&&(q.branch||0)===p.branch);
     if(old>=0){S.undo.push({op:'replace',item:it,idx:old,prev:it.points[old]});it.points[old]=p}
     else{it.points.push(p);S.undo.push({op:'add',item:it,p})}
   }else{it.points.push(p);S.undo.push({op:'add',item:it,p})}
@@ -1518,7 +1538,7 @@ function addItem(kind){
   const n=S.items.length;
   const base=kind==='horizon'?T('hor'):T('flt');
   const count=S.items.filter(i=>i.kind===kind).length+1;
-  S.items.push({id:S.idCtr++,visible:true,kind,name:base+' '+count,color:OKABE[n%OKABE.length],marker:MARKERS[n%MARKERS.length],points:[],stick:0});
+  S.items.push({id:S.idCtr++,visible:true,kind,name:base+' '+count,color:OKABE[n%OKABE.length],marker:MARKERS[n%MARKERS.length],points:[],stick:0,branch:0});
   S.sel=S.items.length-1;renderItems();draw()}
 function markerGlyph(m){return {circle:'●',square:'■',triangle:'▲',diamond:'◆',cross:'✕',star:'★'}[m]}
 function renderItems(){
@@ -1532,20 +1552,29 @@ function renderItems(){
     inp.onfocus=()=>{S.sel=n;document.querySelectorAll('.item').forEach((e,i)=>e.classList.toggle('sel',i===n))};
     const cnt=document.createElement('small');cnt.textContent=it.points.length+' '+T('pts');
     const del=document.createElement('button');del.textContent='✕';del.title=T('del');del.onclick=ev=>{ev.stopPropagation();S.items.splice(n,1);S.sel=Math.min(S.sel,S.items.length-1);afterEdit()};
-    d.append(vis,sw,inp,cnt,del);
+    if(it.kind==='horizon'){
+      const maxBr=it.points.reduce((m,p2)=>Math.max(m,p2.branch||0),0);
+      const bb=document.createElement('button');bb.textContent='Z'+((it.branch||0)+1)+'/'+(maxBr+1);
+      bb.title='Multi-Z branch: picks on different branches may share the same trace (thrust repeats, salt overhangs). Click to cycle branches; the last click adds a new one. Branch 1 is the default surface used by maps and volumetrics.';
+      bb.onclick=ev=>{ev.stopPropagation();const mb=it.points.reduce((m,p2)=>Math.max(m,p2.branch||0),0);it.branch=((it.branch||0)+1)%(mb+2);renderItems()};
+      const sm=document.createElement('button');sm.textContent='∿';sm.title='Smooth: nudge every pick toward the local weighted average of its neighbors (one pass, undoable)';
+      sm.onclick=ev=>{ev.stopPropagation();smoothItem(it)};
+      d.append(vis,sw,inp,cnt,bb,sm,del);
+    }else d.append(vis,sw,inp,cnt,del);
     d.onclick=()=>{S.sel=n;renderItems()};
     const wrap=document.createElement('div');wrap.append(d);
     const k2=document.createElement('div');k2.className='hint';k2.style.paddingInlineStart='26px';k2.textContent=kind.textContent;wrap.append(k2);
+    if(it.kind==='horizon'){const mb=it.points.reduce((m,p2)=>Math.max(m,p2.branch||0),0);if(mb>0)k2.textContent+=' · multi-Z: '+(mb+1)+' branches (maps and volumes use branch 1)'}
     box.append(wrap)});
   faultPanel();volPanel();
 }
 
 /* ---------- save / export ---------- */
 function stateObj(){return {version:1,file:S.segy?{name:S.segy.file.name,size:S.segy.file.size,dt_ms:S.segy.dt}:null,
-  items:S.items.map(i=>({kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points,faultV:i.faultV||0,cut:i.cut||false})),vol:S.vol?{topName:(volItem(S.vol.topId)||{}).name||null,baseName:S.vol.baseId?(volItem(S.vol.baseId)||{}).name||null:null,contact:S.vol.contact,v:S.vol.v,vu:S.vol.vu,tu:S.vol.tu,useVel:S.vol.useVel||false}:null}}
+  items:S.items.map(i=>({kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points,branch:i.branch||0,faultV:i.faultV||0,cut:i.cut||false})),vol:S.vol?{topName:(volItem(S.vol.topId)||{}).name||null,baseName:S.vol.baseId?(volItem(S.vol.baseId)||{}).name||null:null,contact:S.vol.contact,v:S.vol.v,vu:S.vol.vu,tu:S.vol.tu,useVel:S.vol.useVel||false}:null}}
 function autosave(){if(!S.fileKey)return;try{localStorage.setItem(S.fileKey,JSON.stringify(stateObj()))}catch(e){}}
 function restoreAuto(){try{const j=localStorage.getItem(S.fileKey);if(j)applyState(JSON.parse(j))}catch(e){}}
-function applyState(o){S.rev++;S.volR=null;S.vol=null;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],cut:i.cut||false,stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));if(o.vol){const byN=n=>{const it=S.items.find(i=>i.kind==='horizon'&&i.name===n);return it?it.id:0};S.vol={topId:byN(o.vol.topName),baseId:o.vol.baseName?byN(o.vol.baseName):0,contact:o.vol.contact,v:o.vol.v,vu:o.vol.vu,tu:o.vol.tu,useVel:o.vol.useVel||false}};S.sel=S.items.length?0:-1;renderItems()}
+function applyState(o){S.rev++;S.volR=null;S.vol=null;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],branch:i.branch||0,cut:i.cut||false,stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));if(o.vol){const byN=n=>{const it=S.items.find(i=>i.kind==='horizon'&&i.name===n);return it?it.id:0};S.vol={topId:byN(o.vol.topName),baseId:o.vol.baseName?byN(o.vol.baseName):0,contact:o.vol.contact,v:o.vol.v,vu:o.vol.vu,tu:o.vol.tu,useVel:o.vol.useVel||false}};S.sel=S.items.length?0:-1;renderItems()}
 function saveBlob(name,blob){if(!confirm('Download '+name+' ('+(blob.size/1024).toFixed(1)+' KB) to this computer?\nNothing is uploaded anywhere.'))return false;const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);return true}
 function download(name,text,type){return saveBlob(name,new Blob([text],{type}))}
 function csv(){
@@ -1567,7 +1596,7 @@ function setLang(l){
   for(const k of Object.keys(PALINFO)){const o=document.createElement('option');o.value=k;o.textContent=PALINFO[k][0]+' '+PALTAG[PALINFO[k][1]];$('pal').append(o)}
   $('pal').value=sel;
   updateInfo();renderItems();resize()}
-function setMode(m){S.mode=m;for(const [id,k] of [['mPick','pick'],['mPan','pan'],['mErase','erase'],['mTrack','track'],['mTrack3','track3']])$(id).classList.toggle('on',m===k);cv.style.cursor=m==='pan'?'grab':m==='erase'?'not-allowed':'crosshair'}
+function setMode(m){S.mode=m;for(const [id,k] of [['mPick','pick'],['mPan','pan'],['mErase','erase'],['mGrab','grab'],['mTrack','track'],['mTrack3','track3']])$(id).classList.toggle('on',m===k);cv.style.cursor=m==='pan'?'grab':m==='erase'?'not-allowed':m==='grab'?'move':'crosshair'}
 /* ===== Security panel ===== */
 function secExpectedOrigin(){const o=location.origin;return o==='https://hartmangal.github.io'||o==='null'||/^https?:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(o)}
 async function secSha(){if(SEC.sha)return SEC.sha;const t=await (await fetch(location.href,{cache:'no-store'})).text();const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));SEC.sha=[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('');return SEC.sha}
@@ -1646,16 +1675,27 @@ window.addEventListener('keydown',e=>{
   if((e.ctrlKey||e.metaKey)&&e.key==='z'){undo();e.preventDefault()}
   else if(e.key==='ArrowRight'||e.key==='ArrowUp'){setK(S.k+1);e.preventDefault()}
   else if(e.key==='ArrowLeft'||e.key==='ArrowDown'){setK(S.k-1);e.preventDefault()}});
-let drag=null,drag2=null;
+let drag=null,drag2=null,grabP=null;
 cv.addEventListener('mousedown',e=>{
   if(S.vmode!=='sec'){if(!S.segy)return;drag2={x:e.clientX,y:e.clientY,ox:S.mv.ox,oy:S.mv.oy,az:S.cam.az,el:S.cam.el,moved:false};if(S.vmode==='3d')S.dragging=true;return}
   if(!S.sec)return;
   if(S.mode==='pan'||e.shiftKey||e.button===1){drag={x:e.clientX,y:e.clientY,ox:S.view.ox,oy:S.view.oy};cv.style.cursor='grabbing';return}
   if(e.button!==0)return;
+  if(S.mode==='grab'){
+    const it=S.items[S.sel];if(!it)return;
+    if(depthOn()){status('Grab works in the time domain; switch depth conversion off first.');return}
+    const rect=cv.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;let best=null,bd=14;
+    for(const h of ptsHere(it)){const d=Math.hypot(px(h.x)-x,py(rowOf(h.x,h.t))-y);if(d<bd){bd=d;best=h.p}}
+    if(best){grabP={p:best,prev:{...best}};cv.style.cursor='move'}
+    else status('Grab: no pick of the selected item near the cursor.');
+    return}
   if(S.mode==='erase')erasePoint(e);
   else if(S.mode==='track'||S.mode==='track3'){const sd=seedAt(e);if(sd){if(S.mode==='track')trackSection(sd.xi,sd.tms);else track3D(S.k,sd.xi,sd.tms)}}
   else{const p=mkPoint(e);if(p)addPoint(p)}});
 window.addEventListener('mouseup',e=>{
+  if(grabP){const g=grabP;grabP=null;const it=S.items[S.sel];const idx=it?it.points.indexOf(g.p):-1;
+    if(idx>=0&&(g.p.t!==g.prev.t||g.p.il!==g.prev.il||g.p.xl!==g.prev.xl))S.undo.push({op:'replace',item:it,idx,prev:g.prev});
+    setMode(S.mode);afterEdit()}
   if(drag){drag=null;setMode(S.mode)}
   if(drag2){const d=drag2;drag2=null;S.dragging=false;
     if(S.vmode==='map'&&!d.moved){const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top,s=S.segy;
@@ -1667,6 +1707,12 @@ cv.addEventListener('mousemove',e=>{
   if(drag2){const dx=e.clientX-drag2.x,dy=e.clientY-drag2.y;if(Math.abs(dx)+Math.abs(dy)>3)drag2.moved=true;
     if(S.vmode==='map'){S.mv.ox=drag2.ox+dx;S.mv.oy=drag2.oy+dy}
     else{S.cam.az=drag2.az+dx*0.008;S.cam.el=Math.max(-0.2,Math.min(1.5,drag2.el+dy*0.008))}
+    draw();return}
+  if(grabP){const r2=cv.getBoundingClientRect(),x=e.clientX-r2.left,y=e.clientY-r2.top,s=S.segy;
+    const xi=Math.max(0,Math.min(S.sec.nx-1,Math.round((x-S.view.ox)/S.view.sx-0.5)));
+    let ti=Math.max(0,Math.min(s.ns-1,(y-S.view.oy)/S.view.sy));
+    const p=grabP.p;p.t=ti*s.dt+fsh(xi);
+    if(S.type==='il'){p.il=lineNumber();p.xl=s.xl0+xi*s.xlStep}else{p.xl=lineNumber();p.il=s.il0+xi*s.ilStep}
     draw();return}
   if(drag){S.view.ox=drag.ox+e.clientX-drag.x;S.view.oy=drag.oy+e.clientY-drag.y;draw()}
   else if(S.vmode==='map'){const h=mapHover();if(h)status(h)}
@@ -2885,6 +2931,24 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     if(_tok.includes('surfsec')){S.type='il';S.k=27;S.ilK=27;await showSection(true)}
     else if(_tok.includes('surf3d')){S.show.sf=true;setView('3d');await ensure3D();draw()}
     else if(_tok.includes('surfmap')){setView('map');if(!S.slice)await loadSlice(500);draw()}}
+  if(_tok.includes('mztest')){const c={};await ensureAff();
+    addItem('horizon');const it=S.items[S.sel];it.name='MZ1';
+    const s=S.segy,il=s.il0,xl=s.xl0;
+    it.branch=0;addPoint({t:300,il:il+10,xl:xl+10});addPoint({t:310,il:il+20,xl:xl+10});addPoint({t:305,il:il+10,xl:xl+20});addPoint({t:315,il:il+20,xl:xl+20});
+    c.nBranch0=it.points.length;
+    it.branch=1;addPoint({t:340,il:il+10,xl:xl+10});addPoint({t:345,il:il+20,xl:xl+10});addPoint({t:342,il:il+10,xl:xl+20});
+    c.totalPoints=it.points.length;
+    const sameTr=it.points.filter(p2=>p2.il===il+10&&p2.xl===xl+10);c.sameTrace=sameTr.length;c.sameTraceT=sameTr.map(p2=>p2.t).join(',');
+    const mz=gridHorizonMZ(it,40,40);c.sheets=mz.length;c.sheetBr=mz.map(e2=>e2.br).join(',');
+    c.b0gridOnly=!!gridHorizon(it,40,40);
+    addPoint({t:350,il:il+10,xl:xl+10});c.replaceInBranch=it.points.filter(p2=>p2.il===il+10&&p2.xl===xl+10&&(p2.branch||0)===1).map(p2=>p2.t).join(',');
+    const before=it.points.map(p2=>p2.t.toFixed(2)).join(',');smoothItem(it);c.smoothChanged=it.points.map(p2=>p2.t.toFixed(2)).join(',')!==before;
+    undo();c.smoothUndone=it.points.map(p2=>p2.t.toFixed(2)).join(',')===before;
+    const g=it.points.find(p2=>(p2.branch||0)===1&&p2.il===il+10&&p2.xl===xl+10);const prev={...g};g.t=399;
+    S.undo.push({op:'replace',item:it,idx:it.points.indexOf(g),prev});c.grabT=g.t;undo();
+    c.grabUndone=it.points.find(p2=>(p2.branch||0)===1&&p2.il===il+10&&p2.xl===xl+10).t===350;
+    c.stateHasBranch=JSON.stringify(stateObj()).includes('"branch":1');
+    window.MZCHK=c;if(_tok.includes('mz3d')){setView('3d');await ensure3D();draw()}else if(_tok.includes('mzsec')){S.type='il';S.k=10;syncPos();showSection(false);draw()}}
   if(_tok.includes('voltest')){const c={};await ensureAff();
     const mkH=(name,tms)=>{addItem('horizon');const it=S.items[S.sel];it.name=name;for(let a=0;a<=59;a+=10)for(let b=0;b<=89;b+=10)it.points.push({il:100+a,xl:300+b,t:tms,stick:0});return it};
     const ha=mkH('VTop',400),hb=mkH('VBase',600);
