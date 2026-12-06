@@ -54,6 +54,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   <h1 id="t_title">Seismic Viewer MVP</h1>
   <button id="bOpen"></button>
   <button id="bSec" title="Security and privacy: what this page loads, stores and sends, plus a pinned offline copy">Security</button>
+  <button id="bMl" title="ML faults: run a local, user-supplied model on the current section. Opt-in, nothing is uploaded">ML</button>
   <button id="bDemo"></button>
   <button id="bDemo2" title="Generated 2D line cut from the synthetic demo cube (real SEG-Y bytes, position only in the CDP header word)">Demo 2D line</button>
   <input type="file" id="file" hidden accept=".sgy,.segy,.SGY,.SEGY,*/*">
@@ -167,6 +168,21 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 </main>
 <div id="status"></div>
 
+<div id="mlPan" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99;align-items:center;justify-content:center">
+ <div style="background:var(--panel);border:1px solid var(--line);border-radius:8px;max-width:640px;width:92vw;max-height:84vh;overflow:auto;padding:14px 16px">
+  <h2 style="margin:0 0 8px;font-size:15px">ML faults (opt-in, local only)</h2>
+  <div id="mlBody"></div>
+  <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+   <button id="bMlLoad">Load model file…</button>
+   <button id="bMlDemo">Try bundled demo model</button>
+   <button id="bMlRun">Run on current section</button>
+   <button id="bMlCancel" disabled>Cancel</button>
+   <button id="bMlRemember" disabled>Keep on this computer</button>
+   <button id="bMlClose">Close</button>
+  </div>
+ </div>
+</div>
+<input type="file" id="mlFile" accept=".json,.svml1.json" style="display:none">
 <div id="secPan" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99;align-items:center;justify-content:center">
  <div style="background:var(--panel);border:1px solid var(--line);border-radius:8px;max-width:740px;width:92vw;max-height:84vh;overflow:auto;padding:14px 16px">
   <h2 style="margin:0 0 8px;font-size:15px">Security and privacy</h2>
@@ -646,6 +662,7 @@ function drawSec(){
     const label=(fault?'F: ':'H: ')+it.name;const tw=ctx.measureText(label).width;let lx=px(f.x)+9;if(lx+tw>W-6){lx=px(f.x)-9-tw}const ly=py(rowOf(f.x,f.t))-9;
     ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(label,lx,ly);ctx.fillStyle='#fff';ctx.fillText(label,lx,ly);
   }
+  drawMLSec(ctx);
   ctx.restore();
   // axes
   ctx.fillStyle='#161a1f';ctx.fillRect(0,0,W,MT);ctx.fillRect(0,0,ML,H);
@@ -1634,10 +1651,10 @@ async function secShow(){
 async function secOffline(){
  try{
   status('Building offline copy…');
-  const [html,qc,gc]=await Promise.all([fetch(location.href,{cache:'no-store'}).then(r=>r.text()),fetch('qi.js',{cache:'no-store'}).then(r=>r.text()),fetch('geoproj-io.js',{cache:'no-store'}).then(r=>r.text())]);
+  const [html,qc,gc,mc]=await Promise.all([fetch(location.href,{cache:'no-store'}).then(r=>r.text()),fetch('qi.js',{cache:'no-store'}).then(r=>r.text()),fetch('geoproj-io.js',{cache:'no-store'}).then(r=>r.text()),fetch('ml.js',{cache:'no-store'}).then(r=>r.text())]);
   let sha='unknown';try{sha=await secSha()}catch(e){}
   const stamp='<!-- seismic-viewer offline copy | build '+SEC.version+' | sha256 of source index.html: '+sha+' | generated '+new Date().toISOString()+' -->\n';
-  let out=html.replace(/<script src="qi\.js"[^>]*><\/script>/,'<script>\n'+qc+'\n<\/script>').replace(/<script src="geoproj-io\.js"[^>]*><\/script>/,'<script>\n'+gc+'\n<\/script>');
+  let out=html.replace(/<script src="qi\.js"[^>]*><\/script>/,'<script>\n'+qc+'\n<\/script>').replace(/<script src="geoproj-io\.js"[^>]*><\/script>/,'<script>\n'+gc+'\n<\/script>').replace(/<script src="ml\.js"[^>]*><\/script>/,'<script>\n'+mc+'\n<\/script>');
   if(out===html)throw new Error('could not inline the script files');
   if(!saveBlob('seismic-viewer-offline-'+SEC.version+'.html',new Blob([stamp+out],{type:'text/html'}))){status('Download cancelled.');return}
   status('Offline copy saved: fully self-contained, no network needed.')
@@ -1648,6 +1665,76 @@ $('secPan').onclick=e=>{if(e.target.id==='secPan')$('secPan').style.display='non
 $('bSecOff').onclick=secOffline;
 $('bSecWipe').onclick=()=>{if(confirm('Delete ALL data this page stored on this computer (autosaves in localStorage)? The page then reloads.')){try{localStorage.clear()}catch(e){}location.reload()}};
 if(!secExpectedOrigin())status('WARNING: unexpected origin '+location.origin+' - this may be a copy. Check the Security panel before opening data.');
+/* ===== ML faults panel (opt-in, local models only) ===== */
+const MLF={model:null,raw:null,info:null,prob:null,nx:0,ns:0,thr:0.55,on:false,tok:null,remembered:[]};
+function mlIdb(){return new Promise((res,rej)=>{const r=indexedDB.open('sv-ml',1);r.onupgradeneeded=()=>r.result.createObjectStore('models',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function mlListRemembered(){try{const db=await mlIdb();MLF.remembered=await new Promise((res,rej)=>{const tx=db.transaction('models','readonly');const q=tx.objectStore('models').getAll();q.onsuccess=()=>res(q.result||[]);q.onerror=()=>rej(q.error)})}catch(e){MLF.remembered=[]}}
+async function mlRemember(){if(!MLF.info)return;try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').put({id:MLF.info.sha,name:MLF.info.name,json:MLF.raw,saved:new Date().toISOString()});tx.oncomplete=res;tx.onerror=()=>rej(tx.error)});await mlListRemembered();mlRender();status('Model kept on this computer (IndexedDB). It loads again next session.')}catch(e){status('Could not store the model: '+e.message)}}
+async function mlForget(id){try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').delete(id);tx.oncomplete=res;tx.onerror=()=>rej(tx.error)});await mlListRemembered();mlRender()}catch(e){status('Could not remove it: '+e.message)}}
+async function mlSha(t){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function mlUse(txt,src){
+ const m=SVML.parse(txt);
+ MLF.model=m;MLF.raw=txt;MLF.prob=null;MLF.on=false;
+ MLF.info={name:m.name||'(unnamed)',kind:m.kind||'?',sha:await mlSha(txt),size:txt.length,notice:m.notice||'',src};
+ mlRender();status('ML model loaded: '+MLF.info.name+' ('+src+')')}
+function mlRender(){
+ const b=$('mlBody');b.innerHTML='';
+ const note=document.createElement('div');note.className='hint';note.style.marginBottom='8px';
+ note.textContent='Non-commercial, personal/research use only. Models run fully locally; the weights file is never uploaded. If you use weights derived from published work, that work\u2019s license and citation apply (e.g. Wu et al. 2019, Geophysics 84(3), doi:10.1190/geo2018-0646.1; Li et al. 2025, Geophysics 89(5)). The bundled demo model was trained here on synthetic data and is license-clean.';
+ b.append(note);
+ const st=document.createElement('div');st.style.cssText='font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap';
+ const i=MLF.info;
+ st.textContent=i?('Model: '+i.name+' ('+i.kind+')\nSource: '+i.src+'\nSHA-256: '+i.sha.slice(0,32)+'\u2026  size '+(i.size/1024).toFixed(1)+' KB'+(i.notice?'\nNotice: '+i.notice:'')):'No model loaded. Pick a local .json (svml1) weights file, or try the bundled demo.';
+ b.append(st);
+ if(MLF.prob){const r=document.createElement('div');r.style.marginTop='8px';
+  const cb=document.createElement('input');cb.type='checkbox';cb.checked=MLF.on;cb.id='mlShow';
+  const lb=document.createElement('label');lb.htmlFor='mlShow';lb.textContent=' Show overlay (hatched, threshold below)';
+  const sl=document.createElement('input');sl.type='range';sl.min=0.05;sl.max=0.95;sl.step=0.05;sl.value=MLF.thr;sl.style.width='160px';
+  const sv=document.createElement('span');sv.textContent=' p \u2265 '+MLF.thr.toFixed(2);
+  cb.onchange=()=>{MLF.on=cb.checked;draw()};
+  sl.oninput=()=>{MLF.thr=+sl.value;sv.textContent=' p \u2265 '+MLF.thr.toFixed(2);if(MLF.on)draw()};
+  r.append(cb,lb,document.createElement('br'),sl,sv);b.append(r)}
+ if(MLF.remembered.length){const h=document.createElement('div');h.style.marginTop='8px';h.innerHTML='<b>Kept on this computer:</b>';
+  for(const m of MLF.remembered){const d=document.createElement('div');d.className='row';
+   const a=document.createElement('button');a.textContent=m.name;a.onclick=()=>mlUse(m.json,'this computer (saved '+m.saved.slice(0,10)+')');
+   const x=document.createElement('button');x.textContent='forget';x.onclick=()=>mlForget(m.id);
+   d.append(a,x);h.append(d)}
+  b.append(h)}
+ $('bMlRemember').disabled=!MLF.info}
+$('bMl').onclick=async()=>{$('mlPan').style.display='flex';await mlListRemembered();mlRender()};
+$('bMlClose').onclick=()=>{$('mlPan').style.display='none'};
+$('mlPan').onclick=e=>{if(e.target.id==='mlPan')$('mlPan').style.display='none'};
+$('bMlLoad').onclick=()=>$('mlFile').click();
+$('mlFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{await mlUse(await f.text(),'local file: '+f.name)}catch(err){status('Model load failed: '+err.message)}};
+$('bMlDemo').onclick=async()=>{try{status('Fetching bundled demo model\u2026');const t=await (await fetch('models/fault_demo_tiny.svml1.json',{cache:'no-store'})).text();await mlUse(t,'bundled demo (trained on synthetic data, license-clean)')}catch(e){status('Demo model not available here: '+e.message)}};
+$('bMlRun').onclick=async()=>{
+ if(!MLF.model){status('Load an ML model first.');return}
+ if(!S.sec||!S.segy){status('Open a section first.');return}
+ const nx=S.sec.nx,ns=S.segy.ns;MLF.tok={cancel:false};$('bMlCancel').disabled=false;$('bMlRun').disabled=true;
+ status('ML running on the current section ('+nx+' traces)\u2026');
+ try{const p=await SVML.runSection(MLF.model,S.sec.data,nx,ns,f=>status('ML running\u2026 '+(f*100).toFixed(0)+'%'),MLF.tok);
+  MLF.prob=p;MLF.nx=nx;MLF.ns=ns;MLF.on=true;draw();mlRender();
+  status('ML fault probability ready. Adjust the threshold in the ML panel.')}
+ catch(e){status(e.message==='cancel'?'ML run cancelled.':'ML run failed: '+e.message)}
+ MLF.tok=null;$('bMlCancel').disabled=true;$('bMlRun').disabled=false};
+$('bMlCancel').onclick=()=>{if(MLF.tok)MLF.tok.cancel=true};
+function drawMLSec(ctx){
+ if(!MLF.on||!MLF.prob||!S.sec)return;
+ const s=S.segy,nx=S.sec.nx,ns=s.ns;
+ if(MLF.nx!==nx||MLF.ns!==ns)return;   // overlay belongs to another section
+ ctx.save();
+ for(let x=0;x<nx;x++){const o=x*ns;
+  for(let y=0;y<ns;y++){
+   if(MLF.prob[o+y]<MLF.thr)continue;
+   const edge=(y===0||MLF.prob[o+y-1]<MLF.thr)||(y===ns-1||MLF.prob[o+y+1]<MLF.thr)||(x===0||MLF.prob[o-ns+y]<MLF.thr)||(x===nx-1||MLF.prob[o+ns+y]<MLF.thr);
+   const X=px(x),Y=py(rowOf(x,y*s.dt));
+   if(edge){ctx.fillStyle='#0b0b0b';ctx.fillRect(X,Y,Math.max(1.5,S.view.sx),2)}
+   else if((x+y)%3===0){ctx.fillStyle='rgba(255,255,255,0.75)';ctx.fillRect(X,Y,Math.max(1,S.view.sx*0.8),1.5)}}}
+ ctx.font='bold 11px system-ui';ctx.textAlign='right';
+ const t='ML faults p\u2265'+MLF.thr.toFixed(2)+' (hatched, model: '+(MLF.info?MLF.info.name:'?')+')';
+ const X0=ML?0:0;const tx=cv.width-8;
+ ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(t,tx,16);ctx.fillStyle='#fff';ctx.fillText(t,tx,16);
+ ctx.restore()}
 $('bOpen').onclick=()=>$('file').click();
 $('file').onchange=e=>{if(e.target.files[0])loadFile(e.target.files[0])};
 $('bDemo').onclick=()=>loadFile(makeDemoSegy());
@@ -2931,6 +3018,23 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     if(_tok.includes('surfsec')){S.type='il';S.k=27;S.ilK=27;await showSection(true)}
     else if(_tok.includes('surf3d')){S.show.sf=true;setView('3d');await ensure3D();draw()}
     else if(_tok.includes('surfmap')){setView('map');if(!S.slice)await loadSlice(500);draw()}}
+  if(_tok.includes('mltest')){const c={};
+    if(!window.SVML)await new Promise(r=>{const t2=setInterval(()=>{if(window.SVML){clearInterval(t2);r()}},50);setTimeout(r,3000)});
+    if(!window.SVML){c.err='ml.js not loaded';window.MLCHK=c}
+    else{
+    const txt=decodeURIComponent('%7B%22format%22%3A%20%22svml1%22%2C%20%22kind%22%3A%20%22fault-seg-2d%22%2C%20%22name%22%3A%20%22fault-demo-tiny%22%2C%20%22created%22%3A%20%222026-12-06T09%3A59%3A17.772561Z%22%2C%20%22notice%22%3A%20%22DEMO%20plumbing%20model%3A%20random%20conv%20features%20%2B%20trained%20logistic%20readout%20on%20synthetic%20sections.%20Not%20a%20production%20fault%20model%3B%20no%20accuracy%20claimed.%20Personal%2Fresearch%20use%20only.%20If%20you%20replace%20it%20with%20weights%20derived%20from%20published%20work%2C%20keep%20that%20work%27s%20license%20and%20citation%20%28e.g.%20Wu%20et%20al.%202019%20Geophysics%2084%283%29%2C%20doi%3A10.1190%2Fgeo2018-0646.1%3B%20Li%20et%20al.%202025%20Geophysics%2089%285%29%29.%22%2C%20%22patch%22%3A%20%5B32%2C%2032%5D%2C%20%22input%22%3A%20%22amp%2Bmismatch4%22%2C%20%22norm%22%3A%20%22rms%22%2C%20%22layers%22%3A%20%5B%7B%22op%22%3A%20%22conv2d%22%2C%20%22kh%22%3A%203%2C%20%22kw%22%3A%203%2C%20%22cin%22%3A%202%2C%20%22cout%22%3A%208%2C%20%22w%22%3A%20%228LthOgwkVj6EgES%2BFJgfvzr0or77szG%2FmHEsPaQqcD8laLC%2B0WDevjSPrz4N0X8%2BMx%2BXPWi9Jr%2Fdvae8WTL5PhzicL9uAqS%2BfFmqv84VZ7%2F7BKW%2FaYMovl0gY785cUI%2B5rfgPfr9Bb5tgOG%2FShHBvtkPC72UcKI9pBmJvw46q77CWS%2B%2FkvEQv%2FAcPj%2FRtRC%2FEn66vJB7Hj%2BTKdG%2ByyKgvYRcnj0H4DY9rodbvyxPWj1MgHM%2FyZ%2BKv1oAGj8eG6s9KuflvsE8sz%2FRmAg%2FnelWvyanVT2Ar84%2BrFEHvkrB9D7ttz69OiTvPkHkgD9JKPK%2BGZwRPqgMpr62c7Y9yr5Uvyefz74eogy%2B%2BQ4hP0k5TT8aLW2%2FYWYOv6XZ5z5UhbK%2FBQCmvnV4i73QQWE%2FFRX3PuyLar78GIS%2BD1czvhyCiD92Z5m%2BmK1ZvmC8fD7yIq290GkNvg6kR78tIwS8wfqevlj4UD8iEeo%2B%2B3KKvDqM7z5WnnO%2Bgoo8P7e0d7uRFdE%2B%2FFNnvxGAeD5aQ5e%2Fj122v8A%2FWr5cRCG%2FpC%2FrPVUhyT93CxW%2FEp%2Ffvsk7Ez4rsrA%2BT%2BX8vWKcE75Cw%2Fs%2BvFW6PhU8Ob9YB2O9UVnKPLH2PL%2BuQDo%2B7b4Zv8ExLj8HKQo%2BoAeAPRbT077%2FCaq9gv%2Byv4u%2FSr%2ByCoI%2BOLi%2Bv1a2Fz9Dc5y%2Fh5sHP1iDF79fmAs%2FTru7PU6zib%2Fy2F8%2FTS2BPwOtPL3bV0S%2Bbi%2FlvU%2B%2FLr%2Fj3UQ%2FjZLCvu3FEr2hKA6%2F%22%2C%20%22b%22%3A%20%22AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA%3D%22%7D%2C%20%7B%22op%22%3A%20%22relu%22%7D%2C%20%7B%22op%22%3A%20%22conv2d%22%2C%20%22kh%22%3A%201%2C%20%22kw%22%3A%201%2C%20%22cin%22%3A%208%2C%20%22cout%22%3A%201%2C%20%22w%22%3A%20%22r3%2FnPgTVVr7YC1M%2FsagbvjiksT5FLUC%2B87EFP8mJrz0%3D%22%2C%20%22b%22%3A%20%22Aienvg%3D%3D%22%7D%2C%20%7B%22op%22%3A%20%22sigmoid%22%7D%5D%7D');
+    await mlUse(txt,'embedded test model');
+    c.modelName=MLF.info.name;c.sha16=MLF.info.sha.slice(0,16);
+    const nx=S.sec.nx,ns=S.segy.ns;
+    const p=await SVML.runSection(MLF.model,S.sec.data,nx,ns,null,null);
+    MLF.prob=p;MLF.nx=nx;MLF.ns=ns;MLF.on=true;MLF.thr=0.55;draw();
+    let mx=0,over=0;for(let i2=0;i2<p.length;i2++){if(p[i2]>mx)mx=p[i2];if(p[i2]>=0.55)over++}
+    c.n=p.length;c.max=+mx.toFixed(3);c.overPx=over;c.frac=+(over/p.length).toFixed(4);
+    await mlRemember();const db=await mlIdb();
+    c.remembered=await new Promise(res=>{const tx=db.transaction('models','readonly');const q=tx.objectStore('models').getAll();q.onsuccess=()=>res(q.result.map(m2=>m2.name).join('|'))});
+    await mlForget(MLF.info.sha);const db2=await mlIdb();
+    c.afterForget=await new Promise(res=>{const tx=db2.transaction('models','readonly');const q=tx.objectStore('models').getAll();q.onsuccess=()=>res(q.result.length)});
+    window.MLCHK=c;if(_tok.includes('mlsec'))draw()}}
   if(_tok.includes('mztest')){const c={};await ensureAff();
     addItem('horizon');const it=S.items[S.sel];it.name='MZ1';
     const s=S.segy,il=s.il0,xl=s.xl0;
@@ -3080,10 +3184,9 @@ window.SV=(function(){
 </script>
 <script src="qi.js" onerror="void 0"></script>
 <script src="geoproj-io.js" onerror="void 0"></script>
+<script src="ml.js" onerror="void 0"></script>
 </body>
 </html>
 
     
 
-
-      
