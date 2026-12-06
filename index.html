@@ -539,7 +539,7 @@ async function attachCache(sg){
   await showSection(true);syncPos();setView(S.vmode);$('banner').hidden=true;
   {const had=PROJ.datasets.find(x=>x.type==='cache3d'&&x.cacheName===sg.man.name);
    const d=projRegister(sg.file);if(had&&had.state){applyState(had.state);draw()}}
-  status(sg.man.name+' \u2014 cache, '+sg.nIL+' il \u00d7 '+sg.nXL+' xl \u00d7 '+sg.ns+' smp (int8 display cache, '+(sg.streamCube?'streaming, LRU '+sg.cap+' tiles':Math.round(sg.cube.length/1048576)+' MB')+')')}
+  status(sg.man.name+' \u2014 cache, '+(sg.man.srcfp?'':'UNVERIFIED SOURCE (no fingerprint), ')+sg.nIL+' il \u00d7 '+sg.nXL+' xl \u00d7 '+sg.ns+' smp (int8 display cache, '+(sg.streamCube?'streaming, LRU '+sg.cap+' tiles':Math.round(sg.cube.length/1048576)+' MB')+')')}
 $('bCache').onclick=()=>$('cacheDir').click();
 $('cacheDir').onchange=async e=>{
   const files=[...e.target.files];if(!files.length)return;
@@ -563,6 +563,23 @@ async function scanDataFolder(dir){
       if(man.format==='svcache1')caches.push({dir:e,dirName:e.name,man})}catch(_){}}}
   files.sort((a,b)=>a.name.localeCompare(b.name));
   return {files,caches}}
+/* source fingerprint: file size + dual FNV-1a over the 3600-byte header and 48 sampled 512-byte slices.
+   A reprocessed cube with the same name fails this check, so its old cache is never auto-opened. */
+async function segyFingerprint(file){
+  const size=file.size;
+  const slices=[file.slice(0,Math.min(3600,size))];
+  if(size>3600){const N=48,span=size-3600;
+    for(let i=0;i<N;i++){const off=3600+Math.floor(i*span/N);slices.push(file.slice(off,Math.min(off+512,size)))}}
+  let h1=0x811c9dc5,h2=0x811c9dc5^0x9e3779b9;
+  for(const sl of slices){const b=new Uint8Array(await sl.arrayBuffer());
+    for(let i=0;i<b.length;i++){h1=Math.imul(h1^b[i],0x01000193)>>>0;h2=Math.imul(h2^b[i],0x01000193)>>>0}}
+  return {size,sha:('0000000'+h1.toString(16)).slice(-8)+('0000000'+h2.toString(16)).slice(-8)}}
+/* 'auto' = fingerprint present and matches; 'mismatch' = present but different source; 'legacy' = no fingerprint (manual open only) */
+async function cacheVerified(hit,file){
+  const fp=hit.man&&hit.man.srcfp;
+  if(!fp)return 'legacy';
+  const cur=await segyFingerprint(file);
+  return (cur.sha===fp.sha&&cur.size===fp.size)?'auto':'mismatch'}
 function cacheForSegy(scan,segName){
   if(!scan)return null;const base=segName.replace(/\.(sgy|segy)$/i,'');
   return scan.caches.find(c=>c.dirName===base+'_cache')
@@ -574,8 +591,11 @@ async function dirGetter(dir){return async n=>{let h=dir;const parts=n.split('/'
 async function openSegyFromFolder(fileHandle,scan){
   const f=await fileHandle.getFile();
   const hit=cacheForSegy(scan,f.name);
-  if(hit){status('Cache found for '+f.name+' ('+hit.dirName+'). Opening the cache; the SEG-Y stays untouched.');
-    projStash();const sg=await openCache(await dirGetter(hit.dir));await attachCache(sg);return}
+  if(hit){const ver=await cacheVerified(hit,f);
+    if(ver==='auto'){status('Cache found for '+f.name+' ('+hit.dirName+', source fingerprint matches). Opening the cache; the SEG-Y stays untouched.');
+      projStash();const sg=await openCache(await dirGetter(hit.dir));await attachCache(sg);return}
+    if(ver==='mismatch')status('Cache '+hit.dirName+' was built from a DIFFERENT version of '+f.name+' (fingerprint mismatch). Opening the SEG-Y itself; the old cache is left untouched.')
+    else status('Cache '+hit.dirName+' has no source fingerprint (built by an older version), so it will not open automatically. Use "Open cache folder" if you know it matches this file. Opening the SEG-Y itself.')}
   await loadFile(f)}
 async function pickDataFolder(){
   if(!window.showDirectoryPicker)throw new Error('This browser cannot pick folders (no File System Access API). Use Chrome or Edge.');
@@ -591,7 +611,7 @@ $('bDataFolder').onclick=async()=>{
   try{const scan=await pickDataFolder();
     const nC=scan.caches.length;
     if(!scan.files.length){status('No SEG-Y files in that folder. Pick the folder your data lives in.');return}
-    const list=scan.files.slice(0,8).map(f=>f.name+(cacheForSegy(scan,f.name)?'  [cache: opens silently]':'')).join('\n');
+    const list=scan.files.slice(0,8).map(f=>f.name+((h2=>h2?(h2.man.srcfp?'  [cache: opens silently after fingerprint check]':'  [cache: no fingerprint, manual open only]'):'')(cacheForSegy(scan,f.name)))).join('\n');
     status('Data folder linked: '+scan.files.length+' SEG-Y file(s), '+nC+' cache folder(s).');
     /* simple chooser: open the first file if exactly one, else ask via a small prompt list */
     if(scan.files.length===1){await openSegyFromFolder(scan.files[0],scan)}
@@ -656,6 +676,7 @@ async function buildCacheFromSegy(sg,write,prog,tok){
   const man={format:'svcache1',name:sg.file.name.replace(/\.sgy$|\.segy$/i,'')+' (cache built in Seismic Viewer)',
     nil:ni,nxl:nx,ns,dt_ms:sg.dt,il_first:sg.il0,xl_first:sg.xl0,il_step:sg.ilStep,xl_step:sg.xlStep,
     dtype:'int8',scale,tile:[TI,TX,TZ],lods,
+    srcfp:await segyFingerprint(sg.file),
     provenance:'Built locally in the browser from '+sg.file.name+' ('+ni+'x'+nx+'x'+ns+'). No well or fault ground truth.',
     note:'int8 quantized for display and interpretation support; not for attribute studies.'};
   await write('manifest.json',new Blob([JSON.stringify(man,null,1)],{type:'application/json'}));
@@ -3836,6 +3857,32 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     c.summary={allNanMatch:c.cases.every(x=>x.nanMismatch===0),worstRel:Math.max(...c.cases.map(x=>x.maxRel)),worstAbs:Math.max(...c.cases.map(x=>x.maxAbs))};
     c.engines=[...new Set(c.cases.map(x=>x.engine))];
     window.IDWCHK=c}}
+  if(_tok.includes('cachefp')){const c={};
+   try{
+    const files=new Map();
+    const man=await buildCacheFromSegy(S.segy,async(n,b)=>{files.set(n,await b.arrayBuffer())},()=>{});
+    c.fp=man.srcfp||null;
+    /* the demo generator is deterministic: a fresh makeDemoSegy() has identical bytes */
+    const fA=makeDemoSegy();
+    c.freshMatches=(await cacheVerified({man},fA))==='auto';
+    /* same name, same size, different content: guaranteed hit inside the header slice plus spread changes */
+    const buf=new Uint8Array(await makeDemoSegy().arrayBuffer());
+    for(let i=0;i<40;i++)buf[3600+i*7]^=0xFF;
+    for(let i=0;i<2000;i++){const off=3600+Math.floor((i+0.5)*(buf.length-3600)/2000);buf[off]^=0xFF}
+    const fB=new File([buf],'demo_synthetic.sgy');
+    c.sameNameDiffContent=(await cacheVerified({man},fB))==='mismatch';
+    /* same name, different size */
+    const buf2=new Uint8Array(buf.length+400);buf2.set(buf);
+    const fC=new File([buf2],'demo_synthetic.sgy');
+    c.sameNameDiffSize=(await cacheVerified({man},fC))==='mismatch';
+    /* legacy cache with no fingerprint: manual open only */
+    const man2=JSON.parse(JSON.stringify(man));delete man2.srcfp;
+    c.legacyBlocked=(await cacheVerified({man:man2},fA))==='legacy';
+    /* name/provenance matching itself is unchanged - only the auto-open is gated */
+    c.nameMatch=!!cacheForSegy({caches:[{dirName:'demo_synthetic_cache',man}]},'demo_synthetic.sgy');
+    c.tiles=files.size;
+   }catch(e){c.err=e.message}
+   window.CACHEFP=c}
   if(_tok.includes('voltest')){const c={};await ensureAff();
     const mkH=(name,tms)=>{addItem('horizon');const it=S.items[S.sel];it.name=name;for(let a=0;a<=59;a+=10)for(let b=0;b<=89;b+=10)it.points.push({il:100+a,xl:300+b,t:tms,stick:0});return it};
     const ha=mkH('VTop',400),hb=mkH('VBase',600);
