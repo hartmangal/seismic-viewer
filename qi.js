@@ -1,7 +1,7 @@
 /* qi.js - AVO / quantitative interpretation module. Own code, no dependencies, no network. */
 (function (root) {
 'use strict';
-const QI = { version: '0.5.0-stage5', math: {}, io: {}, util: {} };
+const QI = { version: '0.6.0-phase', math: {}, io: {}, util: {} };
 
 /* ---------- util ---------- */
 QI.util.niceTicks = function (lo, hi, target) {
@@ -441,7 +441,7 @@ QI.dhi.median = a => { if (!a.length) return NaN; const s = Float64Array.from(a)
 /* evaluate({data, nx, ns, mask, A?, B?, opts}). Returns {zone, items:[{id,name,value,unit,flag:true|false|null,note}], caveats}.
    flag = indicator present (true), absent (false), or could not be tested (null). These are indicators, never a verdict. */
 QI.dhi.evaluate = function (p) {
-  const { data, nx, ns, mask } = p, o = Object.assign({ marginTraces: 15, marginSamples: 20, brightRatio: 1.5, dimRatio: 1 / 1.5, flatTol: 0.15, flatContrast: 0.25, avoFrac: 0.6, negativeIsHardToSoft: true, minTraces: 5 }, p.opts || {});
+  const { data, nx, ns, mask } = p, o = Object.assign({ marginTraces: 15, marginSamples: 20, brightRatio: 1.5, dimRatio: 1 / 1.5, flatTol: 0.15, flatContrast: 0.25, avoFrac: 0.6, negativeIsHardToSoft: true, minTraces: 5, phaseDeg: 45, reversalDeg: 135, minConsistency: 0.4, minFrac: 0.6, distinctPeak: 1.5, sideAgreeDeg: 45 }, p.opts || {});
   let t0 = nx, t1 = -1, s0 = ns, s1 = -1, n = 0;
   for (let t = 0; t < nx; t++) for (let s = 0; s < ns; s++) if (mask[t * ns + s]) { n++; if (t < t0) t0 = t; if (t > t1) t1 = t; if (s < s0) s0 = s; if (s > s1) s1 = s; }
   if (!n) return { zone: null, items: [], caveats: ['Select a zone first.'] };
@@ -478,9 +478,62 @@ QI.dhi.evaluate = function (p) {
       const ab = QI.math.abAttributes(p.A, p.B).fluidFactor; let zm = 0, zc = 0, bm = 0, bc = 0, bq = 0; for (let t = bt0; t <= bt1; t++) for (let s = bs0; s <= bs1; s++) { const i = t * ns + s, v = ab[i]; if (!(v === v)) continue; if (mask[i]) { zm += v; zc++; } else if (!(t >= t0 && t <= t1 && s >= s0 && s <= s1)) { bm += v; bq += v * v; bc++; } }
       if (zc && bc > 10) { zm /= zc; bm /= bc; const sd = Math.sqrt(Math.max(1e-30, bq / bc - bm * bm)), z = (zm - bm) / sd; items.push({ id: 'ff', name: 'Fluid factor, zone mean vs surroundings', value: z, unit: 'surround std devs', flag: Math.abs(z) >= 2 ? true : false, note: 'Zone mean ' + zm.toFixed(4) + ' vs surrounding ' + bm.toFixed(4) + ' (z = ' + z.toFixed(1) + '). Uses the mudrock-line assumption (Vp/Vs=2 in Rs).' }); } }
   } else items.push({ id: 'avo', name: 'AVO class in the zone', value: NaN, flag: null, note: 'Run Compute A-B first (needs angle stacks) to test AVO behaviour.' });
-  return { zone: { traces: [t0, t1], samples: [s0, s1], n, background: { traces: [bt0, bt1], samples: [bs0, bs1], n: bn } }, items, caveats };
+  const zoneObj = { traces: [t0, t1], samples: [s0, s1], n, background: { traces: [bt0, bt1], samples: [bs0, bs1], n: bn } };
+  try { items.push(QI.dhi.phaseChange({ data, nx, ns, mask, zone: zoneObj }, o)); } catch (e) { items.push({ id: 'phase', name: 'Phase change / polarity reversal across the zone', value: NaN, flag: null, note: 'Failed: ' + e.message }); }
+  return { zone: zoneObj, items, caveats };
 };
 QI.dhi.toText = r => r.items.map(i => (i.flag === true ? '[YES] ' : i.flag === false ? '[no]  ' : '[n/a] ') + i.name + (isFinite(i.value) ? ': ' + (+i.value).toFixed(3) + (i.unit ? ' ' + i.unit : '') : '') + ' | ' + i.note).join('\n') + '\n' + r.caveats.join('\n');
+
+/* ---------- DHI: phase change / polarity reversal along a picked event ---------- */
+QI.dhi.fft = function (re, im, inv) {
+  const n = re.length; for (let i = 1, j = 0; i < n; i++) { let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+  for (let len = 2; len <= n; len <<= 1) { const ang = 2 * Math.PI / len * (inv ? 1 : -1), wr = Math.cos(ang), wi = Math.sin(ang); for (let i = 0; i < n; i += len) { let cr = 1, ci = 0; for (let k = 0; k < len / 2; k++) { const a = i + k, b = a + len / 2, xr = re[b] * cr - im[b] * ci, xi = re[b] * ci + im[b] * cr; re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } } }
+  if (inv) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+};
+/* analytic signal of one trace via FFT Hilbert transform. Returns {re, im, env, ph} (length ns). NaN samples treated as 0. */
+QI.dhi.analytic = function (x) {
+  const ns = x.length; let n = 1; while (n < ns * 2) n <<= 1; /* zero-pad to reduce wrap-around */
+  const re = new Float64Array(n), im = new Float64Array(n); for (let i = 0; i < ns; i++) re[i] = x[i] === x[i] ? x[i] : 0;
+  QI.dhi.fft(re, im, false); for (let k = 1; k < n / 2; k++) { re[k] *= 2; im[k] *= 2; } for (let k = n / 2 + 1; k < n; k++) { re[k] = 0; im[k] = 0; }
+  QI.dhi.fft(re, im, true); const env = new Float64Array(ns), ph = new Float64Array(ns); for (let i = 0; i < ns; i++) { env[i] = Math.hypot(re[i], im[i]); ph[i] = Math.atan2(im[i], re[i]); }
+  return { re: re.subarray(0, ns), im: im.subarray(0, ns), env, ph };
+};
+QI.dhi.circMean = function (a) { let c = 0, s = 0; for (const v of a) { c += Math.cos(v); s += Math.sin(v); } const n = a.length; return { mean: Math.atan2(s, c), R: Math.hypot(c, s) / n }; };
+const wrapPi = d => { while (d > Math.PI) d -= 2 * Math.PI; while (d <= -Math.PI) d += 2 * Math.PI; return d; };
+/* Phase at the envelope peak of one trace inside samples [lo,hi] (inclusive), optional sample predicate. Returns {phase (rad), s (sample, refined), atEdge} or null. */
+QI.dhi.phaseAtPeak = function (an, lo, hi, ok, distinct) {
+  let bs = -1, be = 0; for (let s = lo; s <= hi; s++) { if (ok && !ok(s)) continue; if (an.env[s] > be) { be = an.env[s]; bs = s; } }
+  if (bs < 0) return null; const edge = bs <= lo || bs >= hi; let d = 0;
+  if (distinct) { const v = []; for (let s = lo; s <= hi; s++) if (!ok || ok(s)) v.push(an.env[s]); v.sort((a, b) => a - b); const med = v[v.length >> 1]; if (!(be >= distinct * med)) return null; }
+  if (bs > 0 && bs < an.env.length - 1) { const a = an.env[bs - 1], b = an.env[bs], c = an.env[bs + 1], den = a - 2 * b + c; if (den < 0) d = Math.max(-0.5, Math.min(0.5, 0.5 * (a - c) / den)); }
+  const nb = bs + (d >= 0 ? 1 : -1), w = Math.abs(d), nbc = Math.min(an.env.length - 1, Math.max(0, nb)), x = (1 - w) * Math.cos(an.ph[bs]) + w * Math.cos(an.ph[nbc]), y = (1 - w) * Math.sin(an.ph[bs]) + w * Math.sin(an.ph[nbc]);
+  return { phase: Math.atan2(y, x), s: bs + d, env: be, atEdge: edge };
+};
+/* Phase change indicator. Method: instantaneous phase (Hilbert transform) of each trace, read at the envelope peak of the event (sub-sample refined).
+   Inside = peak among the selected samples of each zone trace. Outside = peak in the same sample window on traces beside the zone.
+   Circular means inside and outside are compared. opts: phaseDeg 45 (phase change flag), reversalDeg 135 (polarity-reversal note), minConsistency 0.6 (circular resultant length needed inside and outside),
+   sideAgreeDeg 45 (left and right outside phases must agree within this, else the phase varies naturally and the test is not diagnostic). */
+QI.dhi.phaseChange = function (p, o) {
+  const { data, nx, ns, mask } = p, z = p.zone, out = { id: 'phase', name: 'Phase change / polarity reversal across the zone' };
+  const [t0, t1] = z.traces, [s0, s1] = z.samples, [bt0, bt1] = [z.background.traces[0], z.background.traces[1]];
+  const tr = t => data.subarray ? data.subarray(t * ns, (t + 1) * ns) : data.slice(t * ns, (t + 1) * ns);
+  const inside = [], left = [], right = [], zonePhases = []; let edgeCount = 0, zn = 0;
+  for (let t = t0; t <= t1; t++) { const r = QI.dhi.phaseAtPeak(QI.dhi.analytic(tr(t)), s0, s1, s => mask[t * ns + s] === 1, o.distinctPeak); if (!r) continue; zn++; if (r.atEdge) edgeCount++; else inside.push(r.phase); }
+  const side = (a, b, arr) => { for (let t = a; t <= b; t++) { const r = QI.dhi.phaseAtPeak(QI.dhi.analytic(tr(t)), s0, s1, null, o.distinctPeak); if (r && !r.atEdge) arr.push(r.phase); } };
+  side(bt0, t0 - 1, left); side(t1 + 1, bt1, right);
+  const mt = o.minTraces;
+  const nZoneTraces = t1 - t0 + 1;
+  if (inside.length < mt || inside.length < o.minFrac * nZoneTraces) return Object.assign(out, { value: NaN, flag: null, note: 'Not testable: only ' + inside.length + ' of ' + nZoneTraces + ' zone traces have a distinct interior event peak (need at least ' + Math.max(mt, Math.ceil(o.minFrac * nZoneTraces)) + '). ' + (edgeCount ? 'The peak sits on the zone edge on ' + edgeCount + ' traces, widen the selection around the event.' : '') });
+  const L = left.length >= mt ? QI.dhi.circMean(left) : null, R = right.length >= mt ? QI.dhi.circMean(right) : null;
+  if (!L && !R) return Object.assign(out, { value: NaN, flag: null, note: 'Not testable: fewer than ' + mt + ' neighbouring traces on each side show a distinct event peak in the same sample window (the event may dip out of the window).' });
+  const I = QI.dhi.circMean(inside), deg = 180 / Math.PI;
+  if (L && R && Math.abs(wrapPi(L.mean - R.mean)) * deg > o.sideAgreeDeg) return Object.assign(out, { value: NaN, flag: null, note: 'Not diagnostic: the event phase differs by ' + (Math.abs(wrapPi(L.mean - R.mean)) * deg).toFixed(0) + ' degrees between the two sides of the zone, so it varies naturally along the event.' });
+  const O = L && R ? QI.dhi.circMean([L.mean, R.mean]) : (L || R), omean = L && R ? Math.atan2(Math.sin(L.mean) + Math.sin(R.mean), Math.cos(L.mean) + Math.cos(R.mean)) : O.mean;
+  const oR = L && R ? Math.min(L.R, R.R) : O.R;
+  if (I.R < o.minConsistency || oR < o.minConsistency) return Object.assign(out, { value: NaN, flag: null, note: 'Not diagnostic: phase is inconsistent along the event (consistency inside ' + I.R.toFixed(2) + ', outside ' + oR.toFixed(2) + ', need ' + o.minConsistency + '). Likely noise or mixed events.' });
+  const rot = wrapPi(I.mean - omean) * deg, a = Math.abs(rot), rev = a >= o.reversalDeg;
+  return Object.assign(out, { value: rot, unit: 'degrees', flag: a >= o.phaseDeg, note: 'Phase inside ' + (I.mean * deg).toFixed(0) + ' deg (consistency ' + I.R.toFixed(2) + ', ' + inside.length + ' traces) vs outside ' + (omean * deg).toFixed(0) + ' deg: rotation ' + rot.toFixed(0) + ' deg. ' + (rev ? 'Polarity reversal indicator (>= ' + o.reversalDeg + ' deg). ' : a >= o.phaseDeg ? 'Phase change indicator (>= ' + o.phaseDeg + ' deg), not a full reversal. ' : 'No phase change at this threshold (' + o.phaseDeg + ' deg). ') + 'Each sample of pick error moves phase by about ' + (360 * 30 * 0.002).toFixed(0) + ' deg at 30 Hz and 2 ms; tuning and thickness changes can also rotate or flip an event.' });
+};
 
 /* ---------- panel UI: QI.open() ---------- */
 QI.open = function (hostSV) {
