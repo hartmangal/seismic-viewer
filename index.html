@@ -133,6 +133,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="row"><button id="addH"></button><button id="addF"></button></div>
     <div id="items" style="margin-top:6px"></div>
     <div id="faultPanel" hidden style="margin-top:6px;border:1px solid #333c46;border-radius:6px;padding:6px"></div>
+    <div id="volPanel" hidden style="margin-top:6px;border:1px solid #333c46;border-radius:6px;padding:6px"></div>
   </section>
   <section id="panelVel">
     <h2>Velocity and depth</h2>
@@ -868,6 +869,88 @@ function faultMapTrace(ctx,it,mX,mY,s){ /* straight trace of the fitted plane at
   const p1=ab(tl),p2=ab(th);ctx.beginPath();ctx.moveTo(mX(p1[1]),mY(p1[0]));ctx.lineTo(mX(p2[1]),mY(p2[0]));ctx.setLineDash([3,3]);ctx.lineWidth=4.5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();ctx.setLineDash([]);
   const st=f.strike%180;ctx.font='bold 11px system-ui';ctx.textAlign='left';const l='fit '+st.toFixed(0)+'/'+((st+180)%360).toFixed(0)+(f.hasV?', dip '+f.dip.toFixed(0):'');ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(l,mX(p2[1])+6,mY(p2[0])+14);ctx.fillStyle='#fff';ctx.fillText(l,mX(p2[1])+6,mY(p2[0])+14)}
 
+/* ---------- Volumetrics: gross rock volume between horizons and a contact, with uncertainty ---------- */
+function volItem(id){return S.items.find(i=>i.id===id&&i.kind==='horizon')||null}
+function volCalc(o){
+  const s=S.segy,out={ok:false};
+  if(!s||!s.is3d){out.note='Volumetrics needs a 3D cube.';return out}
+  const top=volItem(o.topId);if(!top){out.note='Choose a top horizon.';return out}
+  const base=o.baseId?volItem(o.baseId):null;
+  const contact=o.contact===''||o.contact==null?null:+o.contact;
+  if(!base&&contact==null){out.note='Choose a base horizon or type a contact TWT (ms).';return out}
+  const V=+o.v||0;if(!(V>0)){out.note='Type a constant velocity (m/s) to convert time thickness to depth.';return out}
+  const af=s.aff;if(!af){out.note='No map geometry: trace headers have no X/Y and no bin sizes are typed in the Velocity panel.';return out}
+  const gx=200,gy=200,gt=gridHorizon(top,gx,gy);if(!gt){out.note='Top horizon "'+top.name+'" has fewer than 3 picks.';return out}
+  const gb=base?gridHorizon(base,gx,gy):null;if(base&&!gb){out.note='Base horizon "'+base.name+'" has fewer than 3 picks.';return out}
+  const cellA=(s.nIL-1)/(gy-1),cellB=(s.nXL-1)/(gx-1);
+  const cellArea=Math.abs(af.dA[0]*af.dB[1]-af.dA[1]*af.dB[0])*cellA*cellB; /* m^2 per grid cell */
+  const thick=new Float32Array(gx*gy).fill(NaN);
+  for(let k=0;k<gx*gy;k++){const t0=gt.v[k];if(isNaN(t0))continue;
+    let b=contact==null?Infinity:contact;if(gb&&!isNaN(gb.v[k]))b=Math.min(b,gb.v[k]);if(b===Infinity)continue;
+    const d=b-t0;if(d>0)thick[k]=d}
+  const sum=fn=>{let g=0,a=0,n=0,mx=0,mn=Infinity;for(let k=0;k<gx*gy;k++){const d=thick[k];if(isNaN(d))continue;n++;a+=cellArea;mx=Math.max(mx,d);mn=Math.min(mn,d);g+=fn(d)*cellArea}return {grv:g,area:a,n,mx,mn}};
+  const base0=sum(d=>d*V/2000);
+  if(!base0.n){out.note='No closed cells: nowhere is the base/contact below the top horizon where both exist.';return out}
+  /* Monte Carlo, fixed seed: velocity uniform +-vu%, each surface gets one correlated time shift uniform +-tu ms per realization */
+  let seed=777;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
+  const vu=+o.vu||0,tu=+o.tu||0,N=500,gs=[];
+  for(let r=0;r<N;r++){const Vr=V*(1+vu/100*(2*rnd()-1)),et=tu*(2*rnd()-1),eb=tu*(2*rnd()-1);
+    let g=0;for(let k=0;k<gx*gy;k++){const d=thick[k];if(isNaN(d))continue;const dr=d+eb-et;if(dr>0)g+=dr*Vr/2000*cellArea}
+    gs.push(g)}
+  gs.sort((a,b)=>a-b);const q=p=>gs[Math.min(N-1,Math.floor(p*N))];
+  out.ok=true;out.grv=base0.grv;out.p10=q(0.1);out.p50=q(0.5);out.p90=q(0.9);
+  out.area=base0.area;out.cells=base0.n;out.thMean=base0.grv/base0.area*2000/V;out.thMax=base0.mx;out.thMin=base0.mn;
+  out.gx=gx;out.gy=gy;out.thick=thick;out.V=V;out.vu=vu;out.tu=tu;
+  out.topName=top.name;out.baseName=base?base.name:null;out.contact=contact;
+  return out}
+function volFmt(x){const a=Math.abs(x);if(a>=1e9)return (x/1e9).toFixed(3)+' km3';if(a>=1e6)return (x/1e6).toFixed(2)+' Mm3';return Math.round(x)+' m3'}
+function volText(r){
+  if(!r.ok)return r.note||'';
+  return 'GRV ('+r.topName+(r.baseName?' to '+r.baseName:'')+(r.contact!=null?(r.baseName?', capped at':' down to')+' contact '+r.contact+' ms':'')+'): '+volFmt(r.grv)
+    +(r.vu||r.tu?' (P10 '+volFmt(r.p10)+', P50 '+volFmt(r.p50)+', P90 '+volFmt(r.p90)+')':'')
+    +'. Area '+(r.area/1e6).toFixed(2)+' km2, '+r.cells+' cells. Gross thickness mean '+r.thMean.toFixed(0)+' ms ('+(r.thMean*r.V/2000).toFixed(0)+' m), max '+r.thMax.toFixed(0)+' ms ('+(r.thMax*r.V/2000).toFixed(0)+' m).'
+    +' Assumptions: constant velocity '+r.V+' m/s, depth = velocity x TWT / 2; IDW-gridded picks (200x200 cells, interpolation error not included); no fault compartmentalization.'
+    +(r.vu||r.tu?' Uncertainty: 500 fixed-seed Monte Carlo samples, velocity uniform +-'+r.vu+'%, each surface shifted together by a uniform +-'+r.tu+' ms time error per sample (picking bias within a surface is correlated, the two surfaces are independent).':' No uncertainty ranges: set velocity +- % and picking +- ms above to get P10/P50/P90.')}
+function volPanel(){
+  const box=$('volPanel');if(!box)return;box.innerHTML='';box.hidden=false;
+  const hs=S.items.filter(i=>i.kind==='horizon');
+  const h=document.createElement('div');h.innerHTML='<b>Volumetrics (GRV)</b>';box.append(h);
+  if(!hs.length){const t=document.createElement('div');t.className='hint';t.textContent='Pick a horizon first.';box.append(t);return}
+  S.vol=S.vol||{topId:0,baseId:0,contact:'',v:'',vu:5,tu:4};
+  const vo=S.vol;
+  const mk=(lab,cur)=>{const l=document.createElement('label');l.textContent=lab;const se=document.createElement('select');
+    const opt=(v,t)=>{const o=document.createElement('option');o.value=v;o.textContent=t;if(String(v)===String(cur))o.selected=true;se.append(o)};
+    return {l,se,opt}};
+  const r1=document.createElement('div');r1.className='row';
+  const st=mk('Top ',vo.topId);st.opt(0,'(choose)');for(const it of hs)st.opt(it.id,it.name);st.se.onchange=()=>{vo.topId=+st.se.value;S.volR=null;autosave()};
+  const sb=mk(' Base ',vo.baseId);sb.opt(0,'(none)');for(const it of hs)sb.opt(it.id,it.name);sb.se.onchange=()=>{vo.baseId=+sb.se.value;S.volR=null;autosave()};
+  r1.append(st.l,st.se,sb.l,sb.se);box.append(r1);
+  const r2=document.createElement('div');r2.className='row';
+  const num=(lab,val,ttl,w,fn)=>{const l=document.createElement('label');l.textContent=lab;const i=document.createElement('input');i.type='number';i.style.width=(w||64)+'px';i.value=val;i.title=ttl;i.onchange=()=>{fn(i.value);S.volR=null;autosave()};l.append(i);return l};
+  r2.append(num('Contact ms ',vo.contact,'Flat fluid contact, two-way time ms (blank = none, volume goes down to the base horizon)',72,v=>vo.contact=v),
+    num('Velocity m/s ',vo.v,'Constant velocity for time-to-depth',72,v=>vo.v=v),
+    num('Vel +- % ',vo.vu,'Velocity uncertainty, uniform +- %, for the P10/P50/P90 range',48,v=>vo.vu=v),
+    num('Pick +- ms ',vo.tu,'Time-picking uncertainty, uniform +- ms per surface, for the P10/P50/P90 range',48,v=>vo.tu=v));
+  box.append(r2);
+  const r3=document.createElement('div');r3.className='row';
+  const b=document.createElement('button');b.textContent='Compute GRV';b.onclick=()=>{S.volR=volCalc(vo);volPanel();draw()};
+  const cb=document.createElement('button');cb.textContent='Clear outline';cb.title='Remove the GRV outline from the map';cb.onclick=()=>{S.volR=null;volPanel();draw()};
+  r3.append(b,cb);box.append(r3);
+  if(S.volR){const t=document.createElement('div');t.className='hint';t.style.whiteSpace='pre-wrap';t.textContent=volText(S.volR);box.append(t)}}
+function volMapOutline(ctx,mX,mY,s){ /* dotted boundary of the positive-thickness cells of the last GRV result */
+  const r=S.volR;if(!r||!r.ok||!r.thick)return;const gx=r.gx,gy=r.gy,th=r.thick;
+  const at=(j,i)=>j>=0&&j<gy&&i>=0&&i<gx&&!isNaN(th[j*gx+i]);
+  const cw=(s.nXL-1)/(gx-1),ch=(s.nIL-1)/(gy-1);
+  ctx.beginPath();
+  for(let j=0;j<gy;j++)for(let i=0;i<gx;i++){if(!at(j,i))continue;
+    const x0=mX(i*cw-cw/2),x1=mX(i*cw+cw/2),y0=mY(j*ch-ch/2),y1=mY(j*ch+ch/2);
+    if(!at(j-1,i)){ctx.moveTo(x0,y0);ctx.lineTo(x1,y0)}
+    if(!at(j+1,i)){ctx.moveTo(x0,y1);ctx.lineTo(x1,y1)}
+    if(!at(j,i-1)){ctx.moveTo(x0,y0);ctx.lineTo(x0,y1)}
+    if(!at(j,i+1)){ctx.moveTo(x1,y0);ctx.lineTo(x1,y1)}}
+  ctx.setLineDash([4,4]);ctx.lineWidth=5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=2.5;ctx.strokeStyle='#fff';ctx.stroke();ctx.setLineDash([]);
+  ctx.font='bold 12px system-ui';ctx.textAlign='left';const l='GRV '+volFmt(r.grv)+(r.vu||r.tu?' (P10..P90 '+volFmt(r.p10)+'..'+volFmt(r.p90)+')':'');
+  ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(l,mX(0)+6,mY(0)+16);ctx.fillStyle='#fff';ctx.fillText(l,mX(0)+6,mY(0)+16)}
 /* horizon gridding (inverse distance weighting, local) */
 function gridHorizon(it,gx,gy){
   const s=S.segy;const key=it.id+':'+S.rev+':'+gx+'x'+gy;
@@ -950,6 +1033,7 @@ function drawMap(){
       for(const q of st)marker(ctx,it.marker,mX(q.b),mY(q.a),5.5,it.color,true);
       if(S.sel>=0&&S.items[S.sel]===it){it._fit=faultFit(it);faultMapTrace(ctx,it,mX,mY,s)}
       if(st.length){ctx.font='bold 12px system-ui';ctx.textAlign='left';const l='F: '+it.name;ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(l,mX(st[0].b)+9,mY(st[0].a)-8);ctx.fillStyle='#fff';ctx.fillText(l,mX(st[0].b)+9,mY(st[0].a)-8)}}}
+  volMapOutline(ctx,mX,mY,s);
   // current inline / crossline
   ctx.font='bold 12px system-ui';
   const cur=(x1,y1,x2,y2,label,lx,ly)=>{ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.setLineDash([2,5]);ctx.lineWidth=5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=2.5;ctx.strokeStyle='#fff';ctx.stroke();ctx.setLineDash([]);
@@ -1258,15 +1342,15 @@ function renderItems(){
     const wrap=document.createElement('div');wrap.append(d);
     const k2=document.createElement('div');k2.className='hint';k2.style.paddingInlineStart='26px';k2.textContent=kind.textContent;wrap.append(k2);
     box.append(wrap)});
-  faultPanel();
+  faultPanel();volPanel();
 }
 
 /* ---------- save / export ---------- */
 function stateObj(){return {version:1,file:S.segy?{name:S.segy.file.name,size:S.segy.file.size,dt_ms:S.segy.dt}:null,
-  items:S.items.map(i=>({kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points,faultV:i.faultV||0}))}}
+  items:S.items.map(i=>({kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points,faultV:i.faultV||0})),vol:S.vol?{topName:(volItem(S.vol.topId)||{}).name||null,baseName:S.vol.baseId?(volItem(S.vol.baseId)||{}).name||null:null,contact:S.vol.contact,v:S.vol.v,vu:S.vol.vu,tu:S.vol.tu}:null}}
 function autosave(){if(!S.fileKey)return;try{localStorage.setItem(S.fileKey,JSON.stringify(stateObj()))}catch(e){}}
 function restoreAuto(){try{const j=localStorage.getItem(S.fileKey);if(j)applyState(JSON.parse(j))}catch(e){}}
-function applyState(o){S.rev++;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));S.sel=S.items.length?0:-1;renderItems()}
+function applyState(o){S.rev++;S.volR=null;S.vol=null;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));if(o.vol){const byN=n=>{const it=S.items.find(i=>i.kind==='horizon'&&i.name===n);return it?it.id:0};S.vol={topId:byN(o.vol.topName),baseId:o.vol.baseName?byN(o.vol.baseName):0,contact:o.vol.contact,v:o.vol.v,vu:o.vol.vu,tu:o.vol.tu}};S.sel=S.items.length?0:-1;renderItems()}
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 function csv(){
   const rows=['kind,name,stick,inline,crossline,twt_ms'];
@@ -2452,6 +2536,15 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     S.sel=S.items.indexOf(ft);renderItems();c.panel=$('faultPanel').innerText.slice(0,300);
     c.noV=(()=>{ft.faultV=0;const r=faultFit(ft);const t=faultText(r,ft);ft.faultV=2000;return t.slice(0,160)})();
     window.FLTCHK=c;if(_tok.includes('flt3d')){setView('3d');await ensure3D();draw()}else if(_tok.includes('fltmap')){setView('map');S.bg='hor';draw()}}
+  if(_tok.includes('voltest')){const c={};await ensureAff();
+    const mkH=(name,tms)=>{addItem('horizon');const it=S.items[S.sel];it.name=name;for(let a=0;a<=59;a+=10)for(let b=0;b<=89;b+=10)it.points.push({il:100+a,xl:300+b,t:tms,stick:0});return it};
+    const ha=mkH('VTop',400),hb=mkH('VBase',600);
+    S.vol={topId:ha.id,baseId:hb.id,contact:'',v:2000,vu:0,tu:0};
+    const r=volCalc(S.vol);c.flat={ok:r.ok,grv:Math.round(r.grv),area:Math.round(r.area),cells:r.cells,expArea:625*59*89,expGrv:625*59*89*200,relErr:+(r.grv/(625*59*89*200)-1).toFixed(4)};
+    S.vol.contact=500;const r2=volCalc(S.vol);c.contact={grv:Math.round(r2.grv),ratio:+(r2.grv/r.grv).toFixed(3)};
+    S.vol.contact='';S.vol.vu=10;const r3=volCalc(S.vol);c.unc={p10r:+(r3.p10/r3.grv).toFixed(3),p50r:+(r3.p50/r3.grv).toFixed(3),p90r:+(r3.p90/r3.grv).toFixed(3)};
+    S.sel=S.items.indexOf(ha);S.volR=r3;renderItems();c.panel=$('volPanel').innerText.slice(0,220);
+    window.VOLCHK=c;if(_tok.includes('volmap')){setView('map');S.bg='hor';draw()}}
   document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'')+(window.SHPCHK?' '+JSON.stringify(window.SHPCHK):'');
 })();
 </script>
