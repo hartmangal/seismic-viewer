@@ -83,7 +83,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="hint" id="palNote"></div>
     <div class="row"><label>Attribute palette</label><select id="apal"></select></div>
     <div class="hint" id="apalNote"></div>
-    <div class="row"><label>Attribute</label><select id="attr"><option value="amp">Amplitude</option><option value="env">Envelope</option><option value="rms">RMS amplitude</option><option value="sim">Similarity (trace to trace)</option><option value="ifr">Instantaneous frequency</option><option value="phs">Instantaneous phase</option><option value="cph">Cosine of phase</option><option value="swt">Sweetness (envelope / sqrt freq)</option><option value="rai">Relative acoustic impedance (integrated trace)</option><option value="spf">Spectral: single frequency (f2)</option><option value="dom">Spectral: dominant frequency (10 to 80 Hz)</option><option value="rgb">Spectral: RGB blend of f1, f2, f3</option><option value="edg">Edge detection (envelope gradient)</option><option value="agc">AGC gain (windowed, not for AVO)</option><option value="bp">Bandpass filter f1 to f3 Hz</option><option value="ssm">Structure-oriented smoothing (dip-steered median, fault-preserving)</option><option value="med">Median filter 3x3 (noise reduction)</option></select></div>
+    <div class="row"><label>Attribute</label><select id="attr"><option value="amp">Amplitude</option><option value="env">Envelope</option><option value="rms">RMS amplitude</option><option value="sim">Similarity (trace to trace)</option><option value="flk">Fault likelihood (1 - similarity)</option><option value="ifr">Instantaneous frequency</option><option value="phs">Instantaneous phase</option><option value="cph">Cosine of phase</option><option value="swt">Sweetness (envelope / sqrt freq)</option><option value="rai">Relative acoustic impedance (integrated trace)</option><option value="spf">Spectral: single frequency (f2)</option><option value="dom">Spectral: dominant frequency (10 to 80 Hz)</option><option value="rgb">Spectral: RGB blend of f1, f2, f3</option><option value="edg">Edge detection (envelope gradient)</option><option value="agc">AGC gain (windowed, not for AVO)</option><option value="bp">Bandpass filter f1 to f3 Hz</option><option value="ssm">Structure-oriented smoothing (dip-steered median, fault-preserving)</option><option value="med">Median filter 3x3 (noise reduction)</option></select></div>
     <div class="hint" id="attrInfo"></div>
     <div class="row"><label>Freq Hz</label>f1<input type="number" id="f1" value="15" style="width:50px">f2<input type="number" id="f2" value="30" style="width:50px">f3<input type="number" id="f3" value="50" style="width:50px"></div>
     <div class="row"><label><input type="checkbox" id="flat"> Flatten on selected horizon</label></div>
@@ -124,6 +124,9 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="row"><label>Min amplitude (% of clip)</label><input type="number" id="trkMin" value="10" min="0" max="100" style="width:56px"></div>
     <div class="row"><label>Keep every Nth trace</label><input type="number" id="trkStrideXL" value="2" min="1" style="width:56px"></div>
     <div class="row"><label>3D: every Nth inline</label><input type="number" id="trkStepIL" value="2" min="1" style="width:56px"></div>
+    <div class="row"><label>Stop at faults (min corr %)</label><input type="number" id="trkGate" value="70" min="0" max="100" style="width:56px" title="Tracking stops where the trace-to-trace correlation of the waveform around the tracked time drops below this, for example across a fault. 0 = never stop."></div>
+    <div class="row"><button id="trkHold">Hold-out check</button></div>
+    <div class="hint" id="trkHoldRes"></div>
     <div class="hint">Auto-track: select a horizon, pick the tool, click a seed on a peak or trough. It follows the same peak/trough to both sides and stops where the amplitude is weak or the event jumps more than the limit (for example at a fault). 3D version repeats this inline after inline and builds the horizon map.</div>
     <div class="row" style="margin-top:6px"><button id="undo"></button><button id="fit"></button></div>
     <div class="hint" id="toolHint"></div>
@@ -507,6 +510,7 @@ function computeAttr(kind,data,nx,ns){
   if(kind==='env'){const H=[];const Lh=15;for(let k=-Lh;k<=Lh;k++)H.push(k&1?2/(Math.PI*k)*(0.54+0.46*Math.cos(Math.PI*k/(Lh+1))):0);
     for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let h=0;for(let k=-Lh;k<=Lh;k++){const u=t-k;if(u>=0&&u<ns)h+=H[k+Lh]*data[o+u]}const a=data[o+t];out[o+t]=Math.sqrt(a*a+h*h)}}}
   else if(kind==='rms'){const w=5;for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let sm=0,c=0;for(let k=-w;k<=w;k++){const u=t+k;if(u>=0&&u<ns){sm+=data[o+u]*data[o+u];c++}}out[o+t]=Math.sqrt(sm/c)}}}
+  else if(kind==='flk'){const s2=computeAttr('sim',data,nx,ns);for(let i=0;i<out.length;i++)out[i]=1-s2[i];return out}
   else if(kind==='sim'){const w=6;for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let acc=0,n=0;for(const d of [-1,1]){const xn=x+d;if(xn<0||xn>=nx)continue;const o2=xn*ns;let ab=0,aa=0,bb=0;
     for(let k=-w;k<=w;k++){const u=t+k;if(u<0||u>=ns)continue;const a=data[o+u],b=data[o2+u];ab+=a*b;aa+=a*a;bb+=b*b}
     const den=aa+bb;acc+=den>0?Math.max(0,2*ab/den):0;n++}out[o+t]=n?acc/n:0}}}
@@ -523,7 +527,7 @@ function renderImage(){
     const c=document.createElement('canvas');c.width=nx;c.height=ns;const g=c.getContext('2d');const im=g.createImageData(nx,ns);const L=PALS[S.apal||'civ'];const gain=FIXED[S.attr]?1:(+$('gain').value/norm)/1.6;
     for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){let v=A[x*ns+t]*gain;v=v<0?0:v>1?1:v;const q=Math.round(v*255);const o=(t*nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
     g.putImageData(im,0,0);S.img=c;
-    $('attrInfo').textContent={env:'Envelope: instantaneous amplitude, dark = weak, yellow = strong.',rms:'RMS amplitude in an 11-sample window, dark = weak, yellow = strong.',spf:'Spectral magnitude at f2 (Hz), Morlet wavelet, yellow = strong at that frequency (tuning/frequency slice).',dom:'Dominant frequency among 10 to 80 Hz (step 10): dark = 10 Hz, yellow = 80 Hz.',ifr:'Instantaneous frequency, 0 Hz (dark) to Nyquist (yellow), smoothed.',phs:'Instantaneous phase, -180 (dark) to +180 degrees (yellow).',cph:'Cosine of phase, -1 (dark) to +1 (yellow). Continuous events.',swt:'Sweetness: envelope divided by the square root of frequency, yellow = high.',rai:'Relative acoustic impedance: absolute running sum of the trace (no low-frequency model), yellow = high.',edg:'Edge detection: gradient of the envelope, yellow = sharp change.',sim:'Similarity: 1 (yellow) = neighbouring traces match, 0 (dark blue) = they differ, e.g. at faults.'}[S.attr];return}
+    $('attrInfo').textContent={env:'Envelope: instantaneous amplitude, dark = weak, yellow = strong.',rms:'RMS amplitude in an 11-sample window, dark = weak, yellow = strong.',spf:'Spectral magnitude at f2 (Hz), Morlet wavelet, yellow = strong at that frequency (tuning/frequency slice).',dom:'Dominant frequency among 10 to 80 Hz (step 10): dark = 10 Hz, yellow = 80 Hz.',ifr:'Instantaneous frequency, 0 Hz (dark) to Nyquist (yellow), smoothed.',phs:'Instantaneous phase, -180 (dark) to +180 degrees (yellow).',cph:'Cosine of phase, -1 (dark) to +1 (yellow). Continuous events.',swt:'Sweetness: envelope divided by the square root of frequency, yellow = high.',rai:'Relative acoustic impedance: absolute running sum of the trace (no low-frequency model), yellow = high.',edg:'Edge detection: gradient of the envelope, yellow = sharp change.',flk:'Fault likelihood: 1 minus trace-to-trace similarity, 0 (dark) = neighbouring traces match, 1 (yellow) = they differ, as across a fault. Screening layer only, not a fault pick: steep dip and noise also lower similarity; confirm any fault on the section.',sim:'Similarity: 1 (yellow) = neighbouring traces match, 0 (dark blue) = they differ, e.g. at faults.'}[S.attr];return}
   $('attrInfo').textContent='';
   return renderImageAmp()}
 function renderImageAmp(P){
@@ -1291,7 +1295,8 @@ function snapExt(xi,tp){
   const lo=Math.max(1,Math.round(tp-6)),hi=Math.min(ns-2,Math.round(tp+6));let best=-1,bd=1e9;
   for(let i=lo;i<=hi;i++){const a=d[base+i-1],b=d[base+i],c=d[base+i+1];const ok=pol>0?(b>a&&b>=c):(b<a&&b<=c);if(ok&&Math.abs(i-tp)<bd){bd=Math.abs(i-tp);best=i}}
   return best<0?null:best}
-function trackLine(data,nx,ns,x0,t0,pol,jump,jump0,minAmp){
+function trackCorr(data,ns,x,ta,x2,tb,w){let ab=0,aa=0,bb=0;for(let k=-w;k<=w;k++){const p=Math.round(ta)+k,q=Math.round(tb)+k;if(p<0||p>=ns||q<0||q>=ns)continue;const a=data[x*ns+p],b=data[x2*ns+q];ab+=a*b;aa+=a*a;bb+=b*b}const den=Math.sqrt(aa*bb);return den>0?ab/den:0}
+function trackLine(data,nx,ns,x0,t0,pol,jump,jump0,minAmp,minCorr){
   const out=new Float32Array(nx).fill(NaN);
   const snap=(x,tp,j)=>{const base=x*ns,lo=Math.max(1,Math.round(tp-j)),hi=Math.min(ns-2,Math.round(tp+j));let best=-1,bd=1e9;
     for(let i=lo;i<=hi;i++){const a=data[base+i-1],b=data[base+i],c=data[base+i+1];
@@ -1301,19 +1306,27 @@ function trackLine(data,nx,ns,x0,t0,pol,jump,jump0,minAmp){
     const a=data[base+best-1],b=data[base+best],c=data[base+best+1],den=a-2*b+c,off=den!==0?0.5*(a-c)/den:0;
     return best+Math.max(-0.5,Math.min(0.5,off))};
   const ts=snap(x0,t0,jump0);if(isNaN(ts))return out;out[x0]=ts;
-  for(const dir of [1,-1]){let prev=ts;for(let x=x0+dir;x>=0&&x<nx;x+=dir){const t=snap(x,prev,jump);if(isNaN(t))break;out[x]=t;prev=t}}
+  for(const dir of [1,-1]){let prev=ts,px0=x0;for(let x=x0+dir;x>=0&&x<nx;x+=dir){
+    /* correlation-guided: pick the lag with the best waveform match, then lock to the same-phase extremum next to it */
+    let bl=0,bc=-2;const c0=trackCorr(data,ns,px0,prev,x,prev,6),cm=trackCorr(data,ns,px0,prev,x,prev-1,6),cp=trackCorr(data,ns,px0,prev,x,prev+1,6);
+    for(let l=-jump;l<=jump;l++){const u=prev+l;if(u<7||u>ns-8)continue;const cc=l===0?c0:l===-1?cm:l===1?cp:trackCorr(data,ns,px0,prev,x,u,6);if(cc>bc){bc=cc;bl=l}}
+    if(minCorr>0&&bc<minCorr)break;
+    let tp=prev+bl;
+    if(minAmp>0){let e=0,n2=0;for(let k=-6;k<=6;k++){const u=Math.round(tp)+k;if(u>=0&&u<ns){e+=data[x*ns+u]*data[x*ns+u];n2++}}if(Math.sqrt(e/Math.max(1,n2))<minAmp)break}
+    const tsn=snap(x,tp,2);const t=isNaN(tsn)?tp:tsn;
+    out[x]=t;prev=t;px0=x}}
   return out}
 function seedAt(e){
   const rect=cv.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
   if(x<ML||y<MT)return null;const xi=Math.round((x-S.view.ox)/S.view.sx-0.5),ti=rowTi(Math.round((x-S.view.ox)/S.view.sx-0.5),(y-S.view.oy)/S.view.sy);
   if(xi<0||xi>=S.sec.nx||ti<0||ti>S.segy.ns-1)return null;return {xi,tms:ti*S.segy.dt+fsh(xi),idx:xi}}
-function trkOpts(){return {jump:Math.max(1,+$('trkJump').value||4),minAmp:S.clip*(+$('trkMin').value||0)/100,stride:Math.max(1,+$('trkStrideXL').value||1)}}
+function trkOpts(){return {jump:Math.max(1,+$('trkJump').value||4),minAmp:S.clip*(+$('trkMin').value||0)/100,stride:Math.max(1,+$('trkStrideXL').value||1),gate:Math.max(0,Math.min(100,+$('trkGate').value||0))/100}}
 function putPick(it,p){const o=it.points.findIndex(q=>q.il===p.il&&q.xl===p.xl);if(o>=0)it.points[o]=p;else it.points.push(p)}
 function trackSection(xi,tms){
   const s=S.segy,it=S.items[S.sel];
   if(!it||it.kind!=='horizon'){status('Select a horizon first (or add one).');return}
   const d=S.sec,o=trkOpts(),t0=tms/s.dt,pol=d.data[xi*s.ns+Math.round(t0)]>=0?1:-1;
-  const arr=trackLine(d.data,d.nx,s.ns,xi,t0,pol,o.jump,Math.max(o.jump,6),o.minAmp);
+  const arr=trackLine(d.data,d.nx,s.ns,xi,t0,pol,o.jump,Math.max(o.jump,6),o.minAmp,o.gate);
   const prev=it.points.slice();let n=0;
   for(let x=0;x<d.nx;x++){if(isNaN(arr[x])||(x%o.stride!==0&&x!==xi))continue;
     const p={t:Math.round(arr[x]*s.dt*10)/10,stick:0};if(S.type==='il'){p.il=ilNum(S.k);p.xl=xlNum(x)}else{p.xl=xlNum(S.k);p.il=ilNum(x)}putPick(it,p);n++}
@@ -1326,7 +1339,7 @@ async function track3D(il0,xl0,tms){
   if(S.type!=='il'){status('For 3D tracking, switch to an Inline section and seed there.');return}
   const o=trkOpts(),di=Math.max(1,+$('trkStepIL').value||1),prev=it.points.slice();
   const sec0=await s.section('il',il0),t0=tms/s.dt,pol=sec0.data[xl0*s.ns+Math.round(t0)]>=0?1:-1;
-  const seedArr=trackLine(sec0.data,s.nXL,s.ns,xl0,t0,pol,o.jump,Math.max(o.jump,6),o.minAmp);
+  const seedArr=trackLine(sec0.data,s.nXL,s.ns,xl0,t0,pol,o.jump,Math.max(o.jump,6),o.minAmp,o.gate);
   if(!seedArr.some(v=>!isNaN(v))){status('Auto-track found no peak/trough near the seed.');return}
   let n=0;
   const add=(i,arr)=>{for(let x=0;x<s.nXL;x++){if(isNaN(arr[x])||x%o.stride!==0)continue;putPick(it,{il:ilNum(i),xl:xlNum(x),t:Math.round(arr[x]*s.dt*10)/10,stick:0});n++}};
@@ -1336,13 +1349,45 @@ async function track3D(il0,xl0,tms){
       let x0=-1,bd=1e9;for(let x=0;x<s.nXL;x++)if(!isNaN(ref[x])&&Math.abs(x-xl0)<bd){bd=Math.abs(x-xl0);x0=x}
       if(x0<0)break;
       const sec=await s.section('il',i);
-      const arr=trackLine(sec.data,s.nXL,s.ns,x0,ref[x0],pol,o.jump,Math.min(12,o.jump*Math.max(1,di)),o.minAmp);
+      const arr=trackLine(sec.data,s.nXL,s.ns,x0,ref[x0],pol,o.jump,Math.min(12,o.jump*Math.max(1,di)),o.minAmp,o.gate);
       if(!arr.some(v=>!isNaN(v)))break;
       add(i,arr);ref=arr;status('Auto-track 3D: inline '+ilNum(i)+', '+n+' picks...');
       await new Promise(r=>setTimeout(r,0))}}
   S.undo.push({op:'snapshot',item:it,prev});afterEdit();
   status('Auto-track 3D done: '+n+' picks on '+it.name+'. Open the Map or 3D tab to see the gridded horizon.');
   return n}
+async function trackHoldout(){
+  const s=S.segy,it=S.items[S.sel],res=$('trkHoldRes');
+  if(!s||!it||it.kind!=='horizon'){res.textContent='Select a horizon with picks first.';return null}
+  if(!s.is3d){res.textContent='Hold-out check needs a 3D cube.';return null}
+  const byIl={};for(const p of it.points){const i=Math.round((p.il-s.il0)/s.ilStep);(byIl[i]=byIl[i]||[]).push(p)}
+  const ils=Object.keys(byIl).map(Number).sort((a,b)=>a-b);
+  if(ils.length<2){res.textContent='Pick on at least two inlines first: one seeds the tracker, the others are held out.';return null}
+  const seedIl=ils[Math.floor(ils.length/2)],sp=byIl[seedIl][Math.floor(byIl[seedIl].length/2)];
+  const seedXl=Math.round((sp.xl-s.xl0)/s.xlStep),o=trkOpts();
+  const sec0=await s.section('il',seedIl),t0=sp.t/s.dt,pol=sec0.data[seedXl*s.ns+Math.round(t0)]>=0?1:-1;
+  const seedArr=trackLine(sec0.data,s.nXL,s.ns,seedXl,t0,pol,o.jump,Math.max(o.jump,6),o.minAmp,o.gate);
+  if(!seedArr.some(v=>!isNaN(v))){res.textContent='Tracker found no event near the seed pick.';return null}
+  const arrs={};arrs[seedIl]=seedArr;
+  for(const dir of [1,-1]){let ref=seedArr;
+    for(let i=seedIl+dir;i>=0&&i<s.nIL;i+=dir){
+      let x0=-1,bd=1e9;for(let x=0;x<s.nXL;x++)if(!isNaN(ref[x])&&Math.abs(x-seedXl)<bd){bd=Math.abs(x-seedXl);x0=x}
+      if(x0<0)break;
+      const sec=await s.section('il',i);
+      const arr=trackLine(sec.data,s.nXL,s.ns,x0,ref[x0],pol,o.jump,12,o.minAmp,o.gate);
+      if(!arr.some(v=>!isNaN(v)))break;arrs[i]=arr;
+      await new Promise(r=>setTimeout(r,0))}}
+  const errs=[];let missing=0;
+  for(const i of ils){if(i===seedIl)continue;const arr=arrs[i];
+    for(const p of byIl[i]){const x=Math.round((p.xl-s.xl0)/s.xlStep);
+      if(!arr||x<0||x>=s.nXL||isNaN(arr[x])){missing++;continue}
+      errs.push(arr[x]*s.dt-p.t)}}
+  if(!errs.length){res.textContent='No held-out picks had a tracked value to compare with.';return null}
+  const ae=errs.map(Math.abs);
+  const rms=Math.sqrt(errs.reduce((a,e)=>a+e*e,0)/errs.length),med=ae.slice().sort((a,b)=>a-b)[Math.floor(ae.length/2)],mx=Math.max(...ae),w4=ae.filter(e=>e<=4).length/errs.length;
+  const H={seedIl:ilNum(seedIl),heldLines:ils.length-1,n:errs.length,rms:+rms.toFixed(2),median:+med.toFixed(2),max:+mx.toFixed(2),within4ms:+(100*w4).toFixed(0),noAnswer:missing};
+  res.textContent='Tracked from inline '+H.seedIl+' only; compared with your picks on '+H.heldLines+' other inline(s): '+H.n+' compared, RMS '+H.rms+' ms, median '+H.median+' ms, max '+H.max+' ms, '+H.within4ms+'% within 4 ms (one sample).'+(missing?' Tracker gave no answer at '+missing+' held-out pick(s) (fault or weak event).':'')+' Your picks were not changed.';
+  window.TRKHO=H;return H}
 /* ---------- picks ---------- */
 function mkPoint(e){
   const s=S.segy,rect=cv.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
@@ -1448,7 +1493,7 @@ $('gain').oninput=()=>{if(S.sec){renderImage();draw()}};
 $('pal').onchange=e=>{S.pal=e.target.value;$('palNote').textContent=PALNOTE[PALINFO[S.pal][1]];if(S.sec){renderImage();draw()}};
 $('apal').onchange=e=>{S.apal=e.target.value;$('apalNote').textContent=PALNOTE[PALINFO[S.apal][1]];$('attr').onchange({target:$('attr')})};
 for(const k of Object.keys(PALINFO)){const o=document.createElement('option');o.value=k;o.textContent=PALINFO[k][0]+' '+PALTAG[PALINFO[k][1]];$('apal').append(o)}$('apal').value='civ';S.apal='civ';
-$('mTrack').onclick=()=>setMode('track');$('mTrack3').onclick=()=>setMode('track3');$('mPick').onclick=()=>setMode('pick');$('mPan').onclick=()=>setMode('pan');$('mErase').onclick=()=>setMode('erase');
+$('trkHold').onclick=()=>trackHoldout();$('mTrack').onclick=()=>setMode('track');$('mTrack3').onclick=()=>setMode('track3');$('mPick').onclick=()=>setMode('pick');$('mPan').onclick=()=>setMode('pan');$('mErase').onclick=()=>setMode('erase');
 $('undo').onclick=undo;$('fit').onclick=()=>{fitView();draw()};
 $('addH').onclick=()=>addItem('horizon');$('addF').onclick=()=>addItem('fault');
 window.addEventListener('keydown',e=>{
@@ -2741,6 +2786,44 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
       for(const src of ['ricker','stat','well']){st.tie=Object.assign(tieDefaults(wd),{wsrc:src,wph:'zero',wdeg:0,tA:100,tB:1000});await wellTie(wd.id);jobs[src]={tie:window.TIEINFO,wav:window.WAVINFO}}
       c.ui=jobs;st.tie.wsrc='well';await wellTie(wd.id);}
     window.WAVCHK=c}
+  if(_tok.includes('trktest')){const c={};
+    $('trkMin').value=0;$('trkJump').value=6;$('trkStrideXL').value=1;$('trkStepIL').value=1;
+    /* demo cube: no known truth, coverage only */
+    {S.items=[];S.sel=-1;addItem('horizon');const it=S.items[S.sel];const tot=60*90;
+     $('trkGate').value=0;await track3D(30,45,400);c.demoNoGate={n:it.points.length,of:tot};
+     it.points=[];$('trkGate').value=70;await track3D(30,45,400);c.demoGate={n:it.points.length,of:tot}}
+    /* generated cubes, truth known exactly */
+    let sd=777;const rnd=()=>{sd=(sd*1103515245+12345)&0x7fffffff;return sd/0x7fffffff},gau=()=>{let s=0;for(let i=0;i<12;i++)s+=rnd();return s-6};
+    const mkCube=(fault)=>{const ns=260,nIL=60,nXL=90,tsize=240+ns*4,buf=new ArrayBuffer(3600+nIL*nXL*tsize),dv=new DataView(buf);
+      const txt='C 1 GENERATED '+(fault?'FAULTED':'FLAT')+' CUBE (not real data)';for(let i=0;i<txt.length;i++)dv.setUint8(i,txt.charCodeAt(i));
+      dv.setUint16(3216,4000);dv.setUint16(3220,ns);dv.setUint16(3224,5);
+      const wv=ricker(30,4,120),hw=(wv.length-1)/2;
+      for(let tr=0;tr<nIL*nXL;tr++){const o3=3600+tr*tsize,i2=Math.floor(tr/nXL),j2=tr%nXL;
+        dv.setInt32(o3+188,100+i2);dv.setInt32(o3+192,300+j2);dv.setInt32(o3+72,(700000+25*j2)*100);dv.setInt32(o3+76,(3550000+25*i2)*100);dv.setInt16(o3+70,-100);
+        const r=new Float64Array(ns);r[Math.round(150/4)]+=0.5;r[Math.round(750/4)]+=0.5;r[Math.round((fault&&j2>=45?500:400)/4)]+=1;
+        for(let t2=0;t2<ns;t2++){let v=0;for(let q=-hw;q<=hw;q++){const m=t2+q;if(m>=0&&m<ns)v+=r[m]*wv[q+hw]}dv.setFloat32(o3+240+4*t2,v+0.05*gau())}}
+      return new File([buf],'gen_'+(fault?'faulted':'flat')+'.sgy')};
+    /* flat cube: exact truth 400 ms */
+    await loadFileCore(mkCube(false));
+    S.items=[];S.sel=-1;addItem('horizon');const itf=S.items[S.sel];itf.name='TrkFlat';
+    $('trkGate').value=70;await track3D(30,45,400);
+    {const pts=itf.points;let se=0,mx=0;for(const p of pts){const e=Math.abs(p.t-400);se+=e*e;mx=Math.max(mx,e)}
+     c.flat={n:pts.length,of:5400,rms:+Math.sqrt(se/Math.max(1,pts.length)).toFixed(2),max:+mx.toFixed(2)}}
+    itf.points=[];for(const i of [10,20,30,40,50])for(let x=0;x<90;x+=5)itf.points.push({il:100+i,xl:300+x,t:400,stick:0});
+    await trackHoldout();c.holdout=window.TRKHO;c.holdText=$('trkHoldRes').textContent.slice(0,220);
+    /* faulted cube: 100 ms throw at crossline index 45, truth 400 west / 500 east */
+    await loadFileCore(mkCube(true));
+    S.items=[];S.sel=-1;addItem('horizon');const itf2=S.items[S.sel];itf2.name='Faulted';
+    $('trkGate').value=70;await track3D(30,10,400);
+    const pts=itf2.points,east=pts.filter(p=>p.xl>344).length,west=pts.filter(p=>p.xl<=344);
+    let se=0,mx=0;for(const p of west){const e=Math.abs(p.t-400);se+=e*e;mx=Math.max(mx,e)}
+    c.gateOn={n:pts.length,east,westRms:+Math.sqrt(se/Math.max(1,west.length)).toFixed(2),westMax:+mx.toFixed(2)};
+    itf2.points=[];$('trkGate').value=0;await track3D(30,10,400);
+    const pts2=itf2.points;c.gateOff={n:pts2.length,east:pts2.filter(p=>p.xl>344).length};
+    itf2.points=[];$('trkGate').value=70;await track3D(30,10,400);
+    S.attr='flk';$('attr').value='flk';S.type='il';S.k=30;S.ilK=30;await showSection(true);
+    window.TRKCHK=c}
+
   document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'')+(window.SHPCHK?' '+JSON.stringify(window.SHPCHK):'');
 })();
 </script>
