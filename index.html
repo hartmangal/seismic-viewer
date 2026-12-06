@@ -1622,7 +1622,7 @@ function gridFromPoints(P,key,gx,gy){
   const s=S.segy;const maxd=0.3*Math.hypot(s.nIL,s.nXL);let opts=null;
   {const tm=P.reduce((x,q)=>x+q.t,0)/P.length,barr=faultBarriers(tm);
    if(barr){for(const q of P)q.sb=sideMaskOf(barr,s.aff,q.a,q.b);opts={barr,af:s.aff}}}
-  const {v,mn,mx}=idwGrid(P,s.nIL,s.nXL,gx,gy,maxd,opts);
+  const {v,mn,mx}=(window.SVEXT&&SVEXT.idw?SVEXT.idw.grid:idwGrid)(P,s.nIL,s.nXL,gx,gy,maxd,opts);
   if(mn===Infinity){S.gridCache[key]=null;return null}
   const r={gx,gy,v,mn,mx};S.gridCache[key]=r;
   const ks=Object.keys(S.gridCache);if(ks.length>24)delete S.gridCache[ks[0]];
@@ -2153,10 +2153,10 @@ async function secShow(){
 async function secOffline(){
  try{
   status('Building offline copy…');
-  const [html,qc,gc,mc]=await Promise.all([fetch(location.href,{cache:'no-store'}).then(r=>r.text()),fetch('qi.js',{cache:'no-store'}).then(r=>r.text()),fetch('geoproj-io.js',{cache:'no-store'}).then(r=>r.text()),fetch('ml.js',{cache:'no-store'}).then(r=>r.text())]);
+  const [html,qc,gc,mc,ic]=await Promise.all([fetch(location.href,{cache:'no-store'}).then(r=>r.text()),fetch('qi.js',{cache:'no-store'}).then(r=>r.text()),fetch('geoproj-io.js',{cache:'no-store'}).then(r=>r.text()),fetch('ml.js',{cache:'no-store'}).then(r=>r.text()),fetch('idw.js',{cache:'no-store'}).then(r=>r.ok?r.text():'').catch(()=>'')]);
   let sha='unknown';try{sha=await secSha()}catch(e){}
   const stamp='<!-- seismic-viewer offline copy | build '+SEC.version+' | sha256 of source index.html: '+sha+' | generated '+new Date().toISOString()+' -->\n';
-  let out=html.replace(/<script src="qi\.js"[^>]*><\/script>/,'<script>\n'+qc+'\n<\/script>').replace(/<script src="geoproj-io\.js"[^>]*><\/script>/,'<script>\n'+gc+'\n<\/script>').replace(/<script src="ml\.js"[^>]*><\/script>/,'<script>\n'+mc+'\n<\/script>');
+  let out=html.replace(/<script src="qi\.js"[^>]*><\/script>/,'<script>\n'+qc+'\n<\/script>').replace(/<script src="geoproj-io\.js"[^>]*><\/script>/,'<script>\n'+gc+'\n<\/script>').replace(/<script src="ml\.js"[^>]*><\/script>/,'<script>\n'+mc+'\n<\/script>').replace(/<script src="idw\.js"[^>]*><\/script>/,ic?'<script>\n'+ic+'\n<\/script>':'');
   if(out===html)throw new Error('could not inline the script files');
   if(!saveBlob('seismic-viewer-offline-'+SEC.version+'.html',new Blob([stamp+out],{type:'text/html'}))){status('Download cancelled.');return}
   status('Offline copy saved: fully self-contained, no network needed.')
@@ -3745,6 +3745,31 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     c.grabUndone=it.points.find(p2=>(p2.branch||0)===1&&p2.il===il+10&&p2.xl===xl+10).t===350;
     c.stateHasBranch=JSON.stringify(stateObj()).includes('"branch":1');
     window.MZCHK=c;if(_tok.includes('mz3d')){setView('3d');await ensure3D();draw()}else if(_tok.includes('mzsec')){S.type='il';S.k=10;syncPos();showSection(false);draw()}}
+  if(_tok.includes('idwtest')){const c={cases:[]};window.IDWPROG=c;for(let w=0;w<100&&!(window.SVEXT&&SVEXT.idw);w++)await new Promise(r=>setTimeout(r,50));const IW=window.SVEXT&&SVEXT.idw;c.hasModule=!!IW;c.gpuAvailable=IW?IW.gpuAvailable():false;if(IW){
+    let sd=12345;const rnd=()=>(sd=(sd*1664525+1013904223)>>>0)/4294967296;
+    const cmp=(name,P,nIL,nXL,gx,gy,maxd,opts,eng)=>{const t0=performance.now(),ref=idwGrid(P,nIL,nXL,gx,gy,maxd,opts),t1=performance.now(),r=IW.grid(P,nIL,nXL,gx,gy,maxd,Object.assign({},opts||{},{engine:eng||'auto'})),t2=performance.now();
+      let nanMis=0,maxAbs=0,maxRel=0,nNaN=0,cmpN=0;for(let k=0;k<ref.v.length;k++){const a=ref.v[k],b=r.v[k];if(a!==a)nNaN++;if((a!==a)!==(b!==b)){nanMis++;continue}if(a===a){cmpN++;const d=Math.abs(a-b);if(d>maxAbs)maxAbs=d;const rel=d/Math.max(1e-9,Math.abs(a));if(rel>maxRel)maxRel=rel}}
+      c.cases.push({name,picks:P.length,grid:gx+'x'+gy,idx:nIL+'x'+nXL,engine:IW.state.lastEngine,err:IW.state.lastErr,refMs:+(t1-t0).toFixed(1),svextMs:+(t2-t1).toFixed(1),nanCells:nNaN,nanMismatch:nanMis,compared:cmpN,maxAbs:+maxAbs.toExponential(2),maxRel:+maxRel.toExponential(2),mnDiff:+Math.abs(ref.mn-r.mn).toExponential(2),mxDiff:+Math.abs(ref.mx-r.mx).toExponential(2),recheckedCells:IW.state.lastRecheck})};
+    const mkP=(n,nIL,nXL,f)=>{const P=[];for(let k=0;k<n;k++){const a=rnd()*(nIL-1),b=rnd()*(nXL-1);P.push({a,b,t:f(a,b)})}return P};
+    const nIL=S.segy.nIL,nXL=S.segy.nXL,surf=(a,b)=>800+0.9*a+0.5*b+60*Math.sin(a/9)*Math.cos(b/13);
+    const md=0.3*Math.hypot(nIL,nXL);
+    cmp('dense random',mkP(400,nIL,nXL,surf),nIL,nXL,120,80,md);
+    cmp('sparse (wide R2 path, small maxd)',mkP(12,nIL,nXL,surf),nIL,nXL,120,80,0.15*Math.hypot(nIL,nXL));
+    {const P=[];for(let a=0;a<=nIL-1;a+=10)for(let b=0;b<=nXL-1;b+=10)P.push({a,b,t:surf(a,b)});cmp('lattice picks every 10 (exact-distance edge cases)',P,nIL,nXL,61,91,md)}
+    {const P=[];for(let a=0;a<=nIL-1;a+=4)for(let b=0;b<=nXL-1;b+=4)P.push({a,b,t:surf(a,b)});cmp('lattice picks every 4',P,nIL,nXL,nIL,nXL,md)}
+    cmp('single pick',[{a:20.5,b:30.25,t:777}],nIL,nXL,60,90,md);
+    cmp('degenerate grid gx=1',mkP(50,nIL,nXL,surf),nIL,nXL,1,40,md);
+    cmp('degenerate grid gy=1',mkP(50,nIL,nXL,surf),nIL,nXL,40,1,md);
+    cmp('zero picks',[],nIL,nXL,30,30,md);
+    {const af={x0:0,y0:0,dA:[1,0],dB:[0,1]},barr=[{L:{mx:nIL*0.5,my:nXL*0.5,dx:1,dy:0.4}},{L:{mx:nIL*0.3,my:nXL*0.7,dx:0.2,dy:1}}],P=mkP(300,nIL,nXL,surf);for(const q of P)q.sb=sideMaskOf(barr,af,q.a,q.b);cmp('two fault barriers (side masks)',P,nIL,nXL,120,80,md,{barr,af})}
+    {const bIL=651,bXL=951,P=mkP(20000,bIL,bXL,surf);cmp('F3-scale index space (651x951), 20000 picks',P,bIL,bXL,400,300,0.3*Math.hypot(bIL,bXL))}
+    {const bIL=651,bXL=951,P=mkP(200,bIL,bXL,surf);cmp('F3-scale sparse (200 picks, maxd 0.1 diag)',P,bIL,bXL,300,200,0.1*Math.hypot(bIL,bXL))}
+    {const P=mkP(200,nIL,nXL,surf);P.forEach((q,k)=>q.sb=k%3===0?-1:1);cmp('tagged picks but no barrier (cb=-1 semantics)',P,nIL,nXL,90,60,md)}
+    {const bIL=651,bXL=951,P=mkP(20000,bIL,bXL,surf);cmp('F3-scale 512x512 grid, 20000 picks',P,bIL,bXL,512,512,0.3*Math.hypot(bIL,bXL))}
+    cmp('forced CPU engine (fallback path)',mkP(400,nIL,nXL,surf),nIL,nXL,120,80,md,null,'cpu');
+    c.summary={allNanMatch:c.cases.every(x=>x.nanMismatch===0),worstRel:Math.max(...c.cases.map(x=>x.maxRel)),worstAbs:Math.max(...c.cases.map(x=>x.maxAbs))};
+    c.engines=[...new Set(c.cases.map(x=>x.engine))];
+    window.IDWCHK=c}}
   if(_tok.includes('voltest')){const c={};await ensureAff();
     const mkH=(name,tms)=>{addItem('horizon');const it=S.items[S.sel];it.name=name;for(let a=0;a<=59;a+=10)for(let b=0;b<=89;b+=10)it.points.push({il:100+a,xl:300+b,t:tms,stick:0});return it};
     const ha=mkH('VTop',400),hb=mkH('VBase',600);
@@ -3877,6 +3902,7 @@ window.SV=(function(){
 <script src="qi.js" onerror="void 0"></script>
 <script src="geoproj-io.js" onerror="void 0"></script>
 <script src="ml.js" onerror="void 0"></script>
+<script src="idw.js" onerror="void 0"></script>
 </body>
 </html>
 
