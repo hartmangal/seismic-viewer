@@ -17,7 +17,7 @@ window.SEC={log:[],viol:[],version:'2026-12-06a',sha:null};
 })();
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seismic Viewer MVP</title>
+<title>Zeuglodon Interpreter</title>
 <style>
 :root{--bg:#161a1f;--panel:#1f252c;--line:#333c46;--txt:#e8edf2;--mut:#9aa7b4;--acc:#56B4E9}
 *{box-sizing:border-box}
@@ -51,7 +51,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 </head>
 <body>
 <header>
-  <h1 id="t_title">Seismic Viewer MVP</h1>
+  <h1 id="t_title">Zeuglodon Interpreter</h1>
   <button id="bOpen"></button>
   <button id="bCache" title="Open a folder with an svcache1 cache (manifest.json plus tiles), for very large cubes like F3. Everything stays on your computer.">Open cache folder…</button>
   <button id="bDataFolder" title="Pick the folder your SEG-Y files live in. The app then sees new SEG-Y files and cache folders there by itself, opens a matching cache silently, and builds caches next to your data. One pick, remembered on this computer.">Open data folder…</button>
@@ -221,7 +221,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 'use strict';
 /* ---------- i18n ---------- */
 const I18N={
-en:{title:'Seismic Viewer MVP',open:'Open SEG-Y…',demo:'Demo cube',save:'Save picks (JSON)',load:'Load picks',csv:'Export CSV',
+en:{title:'Zeuglodon Interpreter',open:'Open SEG-Y…',demo:'Demo cube',save:'Save picks (JSON)',load:'Load picks',csv:'Export CSV',
  drop:'Drop a SEG-Y file here. It is read from your disk and never uploaded.',hb:'Header bytes',reindex:'Re-read',
  view:'View',il:'Inline',xl:'Crossline',line:'Line:',gain:'Gain',pal:'Palette',tool:'Tool',pick:'Pick',pan:'Pan',erase:'Erase',undo:'Undo',fit:'Fit',
  interp:'Interpretation',addH:'+ Horizon',addF:'+ Fault',
