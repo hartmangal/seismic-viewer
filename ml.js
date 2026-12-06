@@ -97,4 +97,65 @@ async function runSection(model,sec,nx,ns,cb,tok){
   for(let i=0;i<out.length;i++)out[i]/=cnt[i]||1;
   if(cb)cb(1);
   return out}
-return {parse,run2d,runSection,mismatch4,b64f32}})();
+
+/* ===== learned horizon tracker (task 'horizon-track'): fixed conv bank + trainable softmax readout ===== */
+function rmsNorm(sec){let m=0;for(let i=0;i<sec.length;i++)m+=sec[i];m/=sec.length;let v=0;for(let i=0;i<sec.length;i++){const d=sec[i]-m;v+=d*d}v=Math.sqrt(v/sec.length)||1;
+  const o=new Float32Array(sec.length);for(let i=0;i<sec.length;i++)o[i]=(sec[i]-m)/v;return o}
+function trkPrep(model){
+  if(model.task!=='horizon-track')throw new Error('not a tracker model');
+  const T=model._trk||(model._trk={});
+  if(!T.bank){const ks=model.bankShape;T.nb=ks[0];T.ks=ks[2];T.bank=b64f32(model.bank);
+    const L=model.layers[0];T.W=new Float32Array(b64f32(L.w));T.b=new Float32Array(b64f32(L.b));T.W0=T.W0||new Float32Array(T.W);T.no=model.offsets.length}
+  return T}
+function trkFeat(T,model,nd,nx,ns,x,t,flip){
+  const ph=model.patch[0],pw=model.patch[1],KS=T.ks,nb=T.nb;
+  const r0=Math.max(0,Math.min(ns-ph,Math.round(t)-(ph>>1))),c0=Math.max(0,Math.min(nx-pw,x-(pw>>1)));
+  const f=new Float32Array(nb),np_=(ph-KS+1)*(pw-KS+1);
+  for(let k=0;k<nb;k++){let acc=0;const bo=k*KS*KS;
+    for(let i=0;i<=ph-KS;i++)for(let j=0;j<=pw-KS;j++){let c=0;
+      for(let a=0;a<KS;a++)for(let b=0;b<KS;b++){const col=flip?(pw-1-(j+b)):(j+b);c+=nd[(c0+col)*ns+r0+i+a]*T.bank[bo+a*KS+b]}
+      acc+=c}
+    const v=acc/np_;f[k]=v>0?v:0}
+  return f}
+function trkProbs(T,f){const no=T.no,nb=T.nb,z=new Float32Array(no);
+  for(let o=0;o<no;o++){let s=T.b[o];for(let i=0;i<nb;i++)s+=f[i]*T.W[i*no+o];z[o]=s}
+  let mx=-1e9;for(let o=0;o<no;o++)if(z[o]>mx)mx=z[o];let sum=0;for(let o=0;o<no;o++){z[o]=Math.exp(z[o]-mx);sum+=z[o]}
+  for(let o=0;o<no;o++)z[o]/=sum;return z}
+/* seed (x0,t0 in samples). returns {t:Float32Array(nx) NaN where not tracked, conf:Float32Array, stop:{left,right}} ; stops where confidence < tau */
+function trackLearned(model,data,nx,ns,x0,t0,tau,priorW){const opt_w=priorW==null?0.3:priorW;
+  const T=trkPrep(model),nd=rmsNorm(data),t=new Float32Array(nx).fill(NaN),cf=new Float32Array(nx).fill(NaN),stop={};
+  t[x0]=t0;cf[x0]=1;
+  for(const dir of [1,-1]){let prev=t0,x=x0;stop[dir>0?'right':'left']=null;
+    while(x+dir>=0&&x+dir<nx){
+      const p=trkProbs(T,trkFeat(T,model,nd,nx,ns,x,prev,dir<0));
+      /* learned prior x waveform correlation between this trace and the next (window +-6 samples) */
+      let bi=-1,bs=-1e9,bc=0;const cc=new Float32Array(T.no).fill(-2),pr=Math.round(prev);
+      for(let o=0;o<T.no;o++){const u=pr+model.offsets[o];if(u<7||u>ns-8)continue;
+        let ab=0,aa=0,bb=0;for(let k=-6;k<=6;k++){const a=nd[x*ns+pr+k],b=nd[(x+dir)*ns+u+k];ab+=a*b;aa+=a*a;bb+=b*b}
+        const c=ab/(Math.sqrt(aa*bb)||1);cc[o]=c;const sc=Math.log(p[o]+1e-6)*(opt_w)+c*6;if(sc>bs){bs=sc;bi=o;bc=c}}
+      if(bi<0||bc<tau){stop[dir>0?'right':'left']=x+dir;break}
+      /* sub-sample refinement (parabola through the 3 correlations around the winner), carried as a float so slow dips accumulate */
+      let fr=0;if(bi>0&&bi<T.no-1&&cc[bi-1]>-2&&cc[bi+1]>-2){const den=cc[bi-1]-2*cc[bi]+cc[bi+1];if(den<0)fr=Math.max(-0.5,Math.min(0.5,0.5*(cc[bi-1]-cc[bi+1])/den))}
+      prev=Math.max(8,Math.min(ns-9,prev+model.offsets[bi]+fr));x+=dir;t[x]=prev;cf[x]=bc}}
+  return {t,conf:cf,stop}}
+/* learn from picks: picks = Float32Array(nx) of pick time (samples), NaN where none. adjacent traces only. Anchored to the loaded weights (anti-forgetting). */
+function fitTracker(model,data,nx,ns,picks,opt){
+  opt=opt||{};const T=trkPrep(model),nd=rmsNorm(data),X=[],Y=[];
+  for(let x=0;x+1<nx;x++){const a=picks[x],b=picks[x+1];if(isNaN(a)||isNaN(b))continue;
+    const d=Math.round(b-a),oi=model.offsets.indexOf(d);if(oi<0)continue;
+    X.push(trkFeat(T,model,nd,nx,ns,x,a,false));Y.push(oi);
+    const m=trkFeat(T,model,nd,nx,ns,x+1,b,true);X.push(m);Y.push(model.offsets.indexOf(-d))}
+  const keep=[];for(let i=0;i<X.length;i++)if(Y[i]>=0)keep.push(i);
+  if(keep.length<8)throw new Error('need at least 8 adjacent-trace pick pairs on this section (found '+(keep.length/2|0)+')');
+  const lr=opt.lr||0.05,ep=opt.epochs||60,lam=opt.anchor==null?0.5:opt.anchor,no=T.no,nb=T.nb;
+  for(let e=0;e<ep;e++){const gW=new Float32Array(nb*no),gb=new Float32Array(no);
+    for(const i of keep){const p=trkProbs(T,X[i]);p[Y[i]]-=1;for(let k=0;k<nb;k++)for(let o=0;o<no;o++)gW[k*no+o]+=X[i][k]*p[o];for(let o=0;o<no;o++)gb[o]+=p[o]}
+    for(let j=0;j<gW.length;j++)T.W[j]-=lr*(gW[j]/keep.length+lam*(T.W[j]-T.W0[j]));
+    for(let o=0;o<no;o++)T.b[o]-=lr*gb[o]/keep.length}
+  /* write back into the serializable model */
+  const bytes=a=>{const u=new Uint8Array(a.buffer.slice(0));let s='';for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)};
+  model.layers[0].w=bytes(T.W);model.layers[0].b=bytes(T.b);
+  model.learn=model.learn||{pairs:0,rounds:0};model.learn.pairs+=keep.length/2|0;model.learn.rounds++;
+  model.name=model.name.replace(/\s*\(learned \d+\)$/,'')+' (learned '+model.learn.rounds+')';
+  return {pairs:keep.length/2|0,rounds:model.learn.rounds}}
+return {parse,run2d,runSection,mismatch4,b64f32,trackLearned,fitTracker,trkPrep}})();
