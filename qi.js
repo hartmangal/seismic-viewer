@@ -1,7 +1,7 @@
 /* qi.js - AVO / quantitative interpretation module. Own code, no dependencies, no network. */
 (function (root) {
 'use strict';
-const QI = { version: '0.4.1-stage4', math: {}, io: {}, util: {} };
+const QI = { version: '0.5.0-stage5', math: {}, io: {}, util: {} };
 
 /* ---------- util ---------- */
 QI.util.niceTicks = function (lo, hi, target) {
@@ -431,6 +431,57 @@ QI.templateOverlay = function (xp, curves) {
   };
 };
 
+/* ---------- stage 5: DHI checks on a selected zone ---------- */
+QI.dhi = {};
+QI.dhi.ricker = function (f, dtMs, lenMs) { const dt = dtMs / 1000, n = Math.floor((lenMs || 100) / dtMs / 2), w = new Float32Array(2 * n + 1); for (let i = -n; i <= n; i++) { const a = Math.PI * f * i * dt, a2 = a * a; w[i + n] = (1 - 2 * a2) * Math.exp(-a2); } return w; };
+/* convolve each trace (trace-major, ns samples) with wavelet w (zero-phase, centered) */
+QI.dhi.convolve = function (refl, nx, ns, w) { const out = new Float32Array(refl.length), h = (w.length - 1) / 2; for (let t = 0; t < nx; t++) { const o = t * ns; for (let i = 0; i < ns; i++) { const r = refl[o + i]; if (r === 0) continue; for (let k = 0; k < w.length; k++) { const j = i + k - h; if (j >= 0 && j < ns) out[o + j] += r * w[k]; } } } return out; };
+QI.dhi.theilSen = function (x, y) { const n = x.length; if (n < 3) return null; const s = []; const step = Math.max(1, Math.floor(n / 150)); for (let i = 0; i < n; i += step) for (let j = i + step; j < n; j += step) if (x[j] !== x[i]) s.push((y[j] - y[i]) / (x[j] - x[i])); if (!s.length) return null; s.sort((a, b) => a - b); return s[s.length >> 1]; };
+QI.dhi.median = a => { if (!a.length) return NaN; const s = Float64Array.from(a).sort(); return s[s.length >> 1]; };
+/* evaluate({data, nx, ns, mask, A?, B?, opts}). Returns {zone, items:[{id,name,value,unit,flag:true|false|null,note}], caveats}.
+   flag = indicator present (true), absent (false), or could not be tested (null). These are indicators, never a verdict. */
+QI.dhi.evaluate = function (p) {
+  const { data, nx, ns, mask } = p, o = Object.assign({ marginTraces: 15, marginSamples: 20, brightRatio: 1.5, dimRatio: 1 / 1.5, flatTol: 0.15, flatContrast: 0.25, avoFrac: 0.6, negativeIsHardToSoft: true, minTraces: 5 }, p.opts || {});
+  let t0 = nx, t1 = -1, s0 = ns, s1 = -1, n = 0;
+  for (let t = 0; t < nx; t++) for (let s = 0; s < ns; s++) if (mask[t * ns + s]) { n++; if (t < t0) t0 = t; if (t > t1) t1 = t; if (s < s0) s0 = s; if (s > s1) s1 = s; }
+  if (!n) return { zone: null, items: [], caveats: ['Select a zone first.'] };
+  const bt0 = Math.max(0, t0 - o.marginTraces), bt1 = Math.min(nx - 1, t1 + o.marginTraces), bs0 = Math.max(0, s0 - o.marginSamples), bs1 = Math.min(ns - 1, s1 + o.marginSamples);
+  let zs = 0, zn = 0, bsum = 0, bn = 0;
+  for (let t = bt0; t <= bt1; t++) for (let s = bs0; s <= bs1; s++) { const i = t * ns + s, v = data[i]; if (!(v === v)) continue; if (mask[i]) { zs += v * v; zn++; } else if (!(t >= t0 && t <= t1) && s >= s0 && s <= s1) { bsum += v * v; bn++; } }
+  const items = [], caveats = ['These are indicators, not a verdict. False positives include coal, volcanics, tight/hard streaks, tuning and low-saturation gas. Always check against wells and geology.'];
+  const zr = zn ? Math.sqrt(zs / zn) : NaN, br = bn ? Math.sqrt(bsum / bn) : NaN, ratio = zr / br;
+  if (!(br > 0)) items.push({ id: 'amp', name: 'Amplitude anomaly', value: NaN, flag: null, note: 'No lateral background traces around the zone (zone spans the whole section width). Cannot compare.' });
+  else items.push({ id: 'amp', name: 'Amplitude anomaly (zone RMS / lateral background RMS, same samples)', value: ratio, unit: 'x', flag: ratio >= o.brightRatio ? true : ratio <= o.dimRatio ? true : false, note: ratio >= o.brightRatio ? 'Bright spot indicator (>= ' + o.brightRatio.toFixed(2) + 'x)' : ratio <= o.dimRatio ? 'Dim spot indicator (<= ' + o.dimRatio.toFixed(2) + 'x)' : 'No amplitude anomaly at these thresholds' });
+  /* picks: per trace in the zone, sample of max |amp| among masked samples */
+  const pt = [], ps = [], pamp = [];
+  for (let t = t0; t <= t1; t++) { let bi = -1, ba = 0; for (let s = s0; s <= s1; s++) { const i = t * ns + s; if (mask[i] && Math.abs(data[i]) > ba) { ba = Math.abs(data[i]); bi = s; } } if (bi >= 0) { pt.push(t); ps.push(bi); pamp.push(data[t * ns + bi]); } }
+  if (pt.length < o.minTraces) items.push({ id: 'flat', name: 'Flat event (flat spot)', value: NaN, flag: null, note: 'Zone spans only ' + pt.length + ' traces, need at least ' + o.minTraces + '.' });
+  else {
+    let edge = 0; for (const q of ps) if (q <= s0 || q >= s1) edge++;
+    if (edge / ps.length > 0.3) { items.push({ id: 'flat', name: 'Flat event (flat spot)', value: NaN, flag: null, note: 'The strongest amplitude sits on the zone edge for ' + Math.round(100 * edge / ps.length) + '% of traces, so the zone does not contain a distinct event. Widen the selection around the event.' }); }
+    else {
+    const slope = QI.dhi.theilSen(pt, ps);
+    /* surrounding dip: picks of max |amp| outside the zone traces, in the same sample window, both sides */
+    const bt = [], bsm = []; for (const [a, b] of [[bt0, t0 - 1], [t1 + 1, bt1]]) for (let t = a; t <= b; t++) { let bi = -1, ba = 0; for (let s = s0; s <= s1; s++) { const v = Math.abs(data[t * ns + s]); if (v > ba) { ba = v; bi = s; } } if (bi >= 0) { bt.push(t); bsm.push(bi); } }
+    const dip = bt.length >= o.minTraces ? QI.dhi.theilSen(bt, bsm) : null;
+    const flatAbs = Math.abs(slope) <= o.flatTol; let flag = flatAbs, note = 'Zone pick slope ' + slope.toFixed(3) + ' samples/trace';
+    if (dip != null) { note += ', surrounding slope ' + dip.toFixed(3); if (Math.abs(dip) > o.flatTol) { flag = flatAbs && Math.abs(slope) <= o.flatContrast * Math.abs(dip); note += flag ? ': flat against a dipping background (flat spot indicator)' : ': not clearly flatter than the background'; } else note += ': background is also flat, so flatness is not diagnostic'; if (!(Math.abs(dip) > o.flatTol)) flag = flatAbs ? null : false; } else note += ' (background dip not measurable)';
+    items.push({ id: 'flat', name: 'Flat event (flat spot)', value: slope, unit: 'samples/trace', flag, note });
+    const mean = pamp.reduce((a, b) => a + b, 0) / pamp.length, neg = mean < 0;
+    items.push({ id: 'pol', name: 'Event polarity at the zone pick', value: mean, flag: null, note: (neg ? 'Negative' : 'Positive') + ' mean amplitude. ' + (o.negativeIsHardToSoft === (neg) ? 'With the assumed convention (negative = impedance decrease) this is a soft kick, as expected for gas on top.' : 'With the assumed convention (negative = impedance decrease) this is a hard kick.') + ' Check your data polarity convention before relying on this.' });
+    }
+  }
+  if (p.A && p.B) {
+    let sa = 0, sb = 0, c = new Array(6).fill(0), m = 0; for (let i = 0; i < mask.length; i++) if (mask[i] && p.A[i] === p.A[i] && p.B[i] === p.B[i]) { sa += p.A[i]; sb += p.B[i]; c[QI.math.classifyAB(p.A[i], p.B[i], o.eps)]++; m++; }
+    if (m) { const names = QI.math.AVO_CLASSES; let top = 1; for (let k = 1; k < 6; k++) if (c[k] > c[top]) top = k; const frac = c[top] / m, mA = sa / m, mB = sb / m; const outward = Math.sign(mA) === Math.sign(mB) && mA !== 0; items.push({ id: 'avo', name: 'AVO class in the zone', value: frac, unit: 'fraction in ' + names[top], flag: frac >= o.avoFrac ? true : false, note: names[top] + ' for ' + (100 * frac).toFixed(0) + '% of samples; mean A ' + mA.toFixed(3) + ', mean B ' + mB.toFixed(3) + (outward ? '. Amplitude grows with offset (A and B same sign).' : '. Amplitude does not grow with offset.') + (frac >= o.avoFrac ? '' : ' Mixed classes, no dominant AVO behaviour.') });
+      /* fluid factor contrast vs surroundings */
+      const ab = QI.math.abAttributes(p.A, p.B).fluidFactor; let zm = 0, zc = 0, bm = 0, bc = 0, bq = 0; for (let t = bt0; t <= bt1; t++) for (let s = bs0; s <= bs1; s++) { const i = t * ns + s, v = ab[i]; if (!(v === v)) continue; if (mask[i]) { zm += v; zc++; } else if (!(t >= t0 && t <= t1 && s >= s0 && s <= s1)) { bm += v; bq += v * v; bc++; } }
+      if (zc && bc > 10) { zm /= zc; bm /= bc; const sd = Math.sqrt(Math.max(1e-30, bq / bc - bm * bm)), z = (zm - bm) / sd; items.push({ id: 'ff', name: 'Fluid factor, zone mean vs surroundings', value: z, unit: 'surround std devs', flag: Math.abs(z) >= 2 ? true : false, note: 'Zone mean ' + zm.toFixed(4) + ' vs surrounding ' + bm.toFixed(4) + ' (z = ' + z.toFixed(1) + '). Uses the mudrock-line assumption (Vp/Vs=2 in Rs).' }); } }
+  } else items.push({ id: 'avo', name: 'AVO class in the zone', value: NaN, flag: null, note: 'Run Compute A-B first (needs angle stacks) to test AVO behaviour.' });
+  return { zone: { traces: [t0, t1], samples: [s0, s1], n, background: { traces: [bt0, bt1], samples: [bs0, bs1], n: bn } }, items, caveats };
+};
+QI.dhi.toText = r => r.items.map(i => (i.flag === true ? '[YES] ' : i.flag === false ? '[no]  ' : '[n/a] ') + i.name + (isFinite(i.value) ? ': ' + (+i.value).toFixed(3) + (i.unit ? ' ' + i.unit : '') : '') + ' | ' + i.note).join('\n') + '\n' + r.caveats.join('\n');
+
 /* ---------- panel UI: QI.open() ---------- */
 QI.open = function (hostSV) {
   const SV = hostSV || (typeof window !== 'undefined' ? window.SV : null);
@@ -523,8 +574,17 @@ QI.open = function (hostSV) {
       xp = new QI.Crossplot(cv, { title, xLabel: 'AI (m/s * g/cc)', yLabel: 'Vp/Vs', clip: 0.2, synthetic: !!(SV && SV.synthetic) }); xp.overlays.push(QI.templateOverlay(xp, curves)); xp.setData({ x, y }); poly = null; polyOn = false; polyBtn.textContent = 'Draw polygon: off';
     } catch (err) { say('Rock physics failed: ' + err.message, true); }
   }, 'Brine / oil / gas porosity trends via Batzle-Wang + Gassmann');
-  const bar = h('div', {}, [abBtn, h('span', { textContent: ' near-zero band eps ' }), eps, h('span', { textContent: '   ' }), wellBtn, btn('Load table (CSV/TSV)', () => file.click()), file, polyBtn, clearBtn, rpBtn, btn('Export PNG', () => { const a = h('a', { href: xp.exportPNG(), download: 'crossplot.png' }); a.click(); })]);
-  el.append(h('div', { style: 'font:bold 15px sans-serif;margin-bottom:6px', textContent: 'AVO / QI crossplots (v' + QI.version + ')' }), bar, wellRow, colRow, fieldsRow, status, h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, [cv, secCv]), note);
+
+  const dhiOut = h('pre', { style: 'white-space:pre-wrap;font:12px/1.4 monospace;background:#f6f6f6;border:1px solid #ccc;padding:6px;margin:6px 0;display:none;max-width:1150px' });
+  const dhiBtn = btn('DHI checks on selection', () => {
+    try {
+      const m = xp.data && xp.data.mask; if (!m || !secInfo || m.length !== secInfo.data.length) return say('Compute A-B, then select a zone with the polygon first. The selection must come from the A-B crossplot of the current section.', true);
+      const r = QI.dhi.evaluate({ data: secInfo.data, nx: secInfo.nx, ns: secInfo.ns, mask: m, A: cur && cur.f.A, B: cur && cur.f.B, opts: { eps: parseFloat(eps.value) || 0.02 } });
+      dhiOut.style.display = ''; dhiOut.textContent = 'DHI indicators for the selected zone (' + r.zone.n + ' samples, traces ' + r.zone.traces.join('-') + ', samples ' + r.zone.samples.join('-') + ')' + (SV && SV.synthetic ? '  [SYNTHETIC DATA]' : '') + '\n' + QI.dhi.toText(r); say('DHI indicators computed. [YES] = indicator present, [no] = absent, [n/a] = could not be tested.');
+    } catch (err) { say('DHI check failed: ' + err.message, true); }
+  }, 'Amplitude anomaly, flat spot, polarity, AVO class and fluid factor in the selected zone');
+  const bar = h('div', {}, [abBtn, h('span', { textContent: ' near-zero band eps ' }), eps, h('span', { textContent: '   ' }), wellBtn, btn('Load table (CSV/TSV)', () => file.click()), file, polyBtn, clearBtn, dhiBtn, rpBtn, btn('Export PNG', () => { const a = h('a', { href: xp.exportPNG(), download: 'crossplot.png' }); a.click(); })]);
+  el.append(h('div', { style: 'font:bold 15px sans-serif;margin-bottom:6px', textContent: 'AVO / QI crossplots (v' + QI.version + ')' }), bar, wellRow, colRow, fieldsRow, status, dhiOut, h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, [cv, secCv]), note);
   drawSec(null); xp.draw(); QI._panel = el;
   if (SV && SV.openPanel) SV.openPanel(el, 'AVO / QI crossplots'); else document.body.append(el);
   QI._ui = { xp: () => xp, abBtn, say, drawSec };
