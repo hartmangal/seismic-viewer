@@ -2613,7 +2613,7 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     const abuf=await A.file.arrayBuffer();const bf=new File([abuf],'lineB_copy.sgy');await loadFile(bf);
     S.items=[];S.sel=-1;addItem('horizon');S.items[0].points.push({il:ilNum(3),xl:xlNum(4),t:100},{il:ilNum(5),xl:xlNum(6),t:120});chk.picksB=cnt();
     PROJ.name='Test proj';PROJ.crs={kind:'itm'};PROJ.datasets[1].crs={kind:'utm',zone:36,south:false};const {blob}=await projBuild();chk.zip=blob.size;
-    try{await fetch('/upload',{method:'POST',body:blob})}catch(e){chk.upl='fail'}
+    if(location.hostname==='localhost'||location.hostname==='127.0.0.1'){try{await fetch('/upload',{method:'POST',body:blob})}catch(e){chk.upl='fail'}}
     const z=await zipRead(blob);chk.entries=Object.keys(z).length;
     PROJ.datasets=[];PROJ.active=null;S.segy=null;S.items=[];await projLoadBlob(blob);
     chk.n=PROJ.datasets.length;chk.names=PROJ.datasets.map(d=>d.name).join('|');chk.active=PROJ.active;chk.crs=PROJ.crs.kind;chk.dscrs=PROJ.datasets.map(d=>d.crs?d.crs.kind+(d.crs.zone||''):'-').join(',');chk.picksActive=cnt();
@@ -2625,7 +2625,7 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
   if(_tok.includes('welldemo')){$('projLasDemo').click()}
   if(_tok.includes('welltest')){const c={};$('projLasDemo').click();document.getElementById('wellOv')&&document.getElementById('wellOv').remove();
     const wd=PROJ.datasets.find(x=>x.type==='well');c.nrows=wd.w.nrows;c.curves=wd.w.curves.map(q=>q.mn).join(',');c.gen=!!wd.w.name.match(/GENERATED/);
-    const {blob}=await projBuild();await fetch('/upload',{method:'POST',body:blob});
+    const {blob}=await projBuild();if(location.hostname==='localhost'||location.hostname==='127.0.0.1'){try{await fetch('/upload',{method:'POST',body:blob})}catch(e){}}
     PROJ.datasets=[];PROJ.active=null;S.segy=null;S.items=[];await projLoadBlob(blob);
     const w2=PROJ.datasets.find(x=>x.type==='well');c.after=w2?{n:PROJ.datasets.length,nrows:w2.w.nrows,x:w2.w.x,kb:w2.w.kb,same:w2.w.curves[3].data[1000]===wd.w.curves[3].data[1000]}:null;c.activeIsSeismic=PROJ.active&&PROJ.datasets.find(x=>x.id===PROJ.active).type;
     window.WELLCHK=c}
@@ -2831,3 +2831,4 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
 </html>
 
     
+
