@@ -446,12 +446,80 @@ class CacheCube{
     else{nx=this.nIL;data=new Float32Array(nx*ns);
       for(let i=0;i<nx;i++){const b=(i*this.nXL+k)*ns;for(let t=0;t<ns;t++)data[i*ns+t]=c[b+t]*sc}}
     const sec={nx,data};this.cache.set(key,sec);return sec}}
-async function openCache(getter){
+/* streaming variant for cubes too big to hold: tiles on demand into an LRU, instant overview-LOD preview for slices */
+class StreamingCube{
+  constructor(man,getter,opts){this.man=man;this.getter=getter;this.streamCube=true;
+    this.is3d=true;this.nIL=man.nil;this.nXL=man.nxl;this.ns=man.ns;this.dt=man.dt_ms;this.scale=man.scale;
+    this.il0=man.il_first;this.ilStep=man.il_step;this.xl0=man.xl_first;this.xlStep=man.xl_step;
+    this.regular=true;this.n=this.nIL*this.nXL;this.fmt=5;this.le=false;this.bps=4;this.tsize=240+this.ns*4;
+    this.cache=new Map();this.aff=null;this.lru=new Map();this.cap=(opts&&opts.tiles)||512;this.inflight=new Map();
+    this.overview=null;this.ovLod=null;
+    this.file={name:man.name+' (cache, streaming)',size:3600+this.n*this.tsize,slice:async()=>{throw new Error('streaming cube: reads go through tiles')}}}
+  async init(){
+    const L=[...this.man.lods].reverse().find(l=>l.dims[0]*l.dims[1]*l.dims[2]<=64e6)||this.man.lods[this.man.lods.length-1];
+    this.ovLod=L;const [ni,nx,nz]=L.dims,ov=new Int8Array(ni*nx*nz),[TI,TX,TZ]=this.man.tile;
+    for(let i0=0;i0<ni;i0+=TI)for(let j0=0;j0<nx;j0+=TX)for(let k0=0;k0<nz;k0+=TZ){
+      const blob=await this.getter(this.tileName(L.level,i0/TI,j0/TX,k0/TZ));if(!blob)throw new Error('missing overview tile');
+      const buf=new Int8Array(await blob.arrayBuffer());
+      const si=Math.min(TI,ni-i0),sj=Math.min(TX,nx-j0),sk=Math.min(TZ,nz-k0);
+      for(let q=0;q<si;q++)for(let w=0;w<sj;w++)ov.set(buf.subarray((q*sj+w)*sk,(q*sj+w+1)*sk),((i0+q)*nx+(j0+w))*nz+k0)}
+    this.overview=ov}
+  tileName(L,ti,tj,tk){const p=n=>String(n).padStart(2,'0');return 'lod'+L+'/t'+p(ti)+'_'+p(tj)+'_'+p(tk)+'.bin'}
+  tile(L,ti,tj,tk){const key=L+'/'+ti+'/'+tj+'/'+tk;
+    if(this.lru.has(key)){const v=this.lru.get(key);this.lru.delete(key);this.lru.set(key,v);return Promise.resolve(v)}
+    if(this.inflight.has(key))return this.inflight.get(key);
+    const p=(async()=>{const blob=await this.getter(this.tileName(L,ti,tj,tk));if(!blob)throw new Error('missing tile '+key);
+      const buf=new Int8Array(await blob.arrayBuffer());this.inflight.delete(key);
+      this.lru.set(key,buf);while(this.lru.size>this.cap)this.lru.delete(this.lru.keys().next().value);
+      return buf})();
+    this.inflight.set(key,p);return p}
+  async section(type,k){
+    const key=type+k;if(this.cache.has(key))return this.cache.get(key);
+    const [TI,TX,TZ]=this.man.tile,ns=this.ns,sc=this.scale;let nx,data;const need=[];
+    if(type==='il'){nx=this.nXL;data=new Float32Array(nx*ns);const ti=k/TI|0;
+      for(let tj=0;tj<Math.ceil(this.nXL/TX);tj++)for(let tk=0;tk<Math.ceil(ns/TZ);tk++)need.push([ti,tj,tk]);
+      const tiles=await Promise.all(need.map(n=>this.tile(0,n[0],n[1],n[2])));
+      for(let idx=0;idx<need.length;idx++){const [,tj,tk]=need[idx],buf=tiles[idx];
+        const r=k-ti*TI,sj=Math.min(TX,this.nXL-tj*TX),sk=Math.min(TZ,ns-tk*TZ);
+        for(let w=0;w<sj;w++)for(let t=0;t<sk;t++)data[(tj*TX+w)*ns+tk*TZ+t]=buf[(r*sj+w)*sk+t]*sc}}
+    else{nx=this.nIL;data=new Float32Array(nx*ns);const tj=k/TX|0;
+      for(let ti=0;ti<Math.ceil(this.nIL/TI);ti++)for(let tk=0;tk<Math.ceil(ns/TZ);tk++)need.push([ti,tj,tk]);
+      const tiles=await Promise.all(need.map(n=>this.tile(0,n[0],n[1],n[2])));
+      for(let idx=0;idx<need.length;idx++){const [ti,,tk]=need[idx],buf=tiles[idx];
+        const sj=Math.min(TX,this.nXL-tj*TX),r=k-tj*TX,si2=Math.min(TI,this.nIL-ti*TI),sk=Math.min(TZ,ns-tk*TZ);
+        for(let q=0;q<si2;q++)for(let t=0;t<sk;t++)data[(ti*TI+q)*ns+tk*TZ+t]=buf[(q*sj+r)*sk+t]*sc}}
+    const sec={nx,data};this.cache.set(key,sec);
+    while(this.cache.size>16)this.cache.delete(this.cache.keys().next().value);
+    return sec}
+  async sliceZ(si,prog){
+    const [TI,TX,TZ]=this.man.tile,ns=this.ns,sc=this.scale,total=this.nIL*this.nXL,data=new Float32Array(total);
+    const tk=si/TZ|0,off=si-tk*TZ,need=[];
+    for(let ti=0;ti<Math.ceil(this.nIL/TI);ti++)for(let tj=0;tj<Math.ceil(this.nXL/TX);tj++)need.push([ti,tj]);
+    let done=0;
+    const tiles=await Promise.all(need.map(async n=>{const b=await this.tile(0,n[0],n[1],tk);done++;if(prog&&done%10===0)prog(done/need.length);return b}));
+    for(let idx=0;idx<need.length;idx++){const [ti,tj]=need[idx],buf=tiles[idx];
+      const si2=Math.min(TI,this.nIL-ti*TI),sj=Math.min(TX,this.nXL-tj*TX),sk=Math.min(TZ,ns-tk*TZ);
+      if(off>=sk)throw new Error('z tile overflow');
+      for(let q=0;q<si2;q++)for(let w=0;w<sj;w++)data[(ti*TI+q)*this.nXL+tj*TX+w]=buf[(q*sj+w)*sk+off]*sc}
+    return data}
+  overviewSlice(si){
+    const d=this.ovLod.dec,[ai,ax,az]=this.ovLod.dims,ov=this.overview,sc=this.scale,total=this.nIL*this.nXL,data=new Float32Array(total);
+    const oz=Math.min(az-1,Math.round(si/d));
+    for(let i=0;i<this.nIL;i++){const oi=Math.min(ai-1,i/d|0),row=i*this.nXL;
+      for(let j=0;j<this.nXL;j++){const oj=Math.min(ax-1,j/d|0);data[row+j]=ov[(oi*ax+oj)*az+oz]*sc}}
+    return data}
+  async outline(){return null}
+  async xyAt(){return [0,0]}}
+async function openCache(getter,opts){
   const man=JSON.parse(await (await getter('manifest.json')).text());
   if(man.format!=='svcache1')throw new Error('not an svcache1 manifest');
   const [ti,tx,tz]=man.tile,L=man.lods.find(l=>l.level===0);
   if(!L)throw new Error('manifest has no lod0');
-  const [ni,nx,nz]=L.dims,cube=new Int8Array(ni*nx*nz);let done=0;
+  const [ni,nx,nz]=L.dims;
+  if((opts&&opts.forceStream)||ni*nx*nz>400e6){
+    status('Cache is '+Math.round(ni*nx*nz/1048576)+' MB: streaming tiles on demand (LRU tile cache, overview LOD for instant preview).');
+    const sc=new StreamingCube(man,getter,opts);await sc.init();return sc}
+  const cube=new Int8Array(ni*nx*nz);let done=0;
   const jobs=[];
   for(let i0=0;i0<ni;i0+=ti)for(let j0=0;j0<nx;j0+=tx)for(let k0=0;k0<nz;k0+=tz)jobs.push([i0,j0,k0]);
   const work=async()=>{while(jobs.length){const [i0,j0,k0]=jobs.shift();
@@ -471,7 +539,7 @@ async function attachCache(sg){
   await showSection(true);syncPos();setView(S.vmode);$('banner').hidden=true;
   {const had=PROJ.datasets.find(x=>x.type==='cache3d'&&x.cacheName===sg.man.name);
    const d=projRegister(sg.file);if(had&&had.state){applyState(had.state);draw()}}
-  status(sg.man.name+' \u2014 cache, '+sg.nIL+' il \u00d7 '+sg.nXL+' xl \u00d7 '+sg.ns+' smp (int8 display cache, '+Math.round(sg.cube.length/1048576)+' MB)')}
+  status(sg.man.name+' \u2014 cache, '+sg.nIL+' il \u00d7 '+sg.nXL+' xl \u00d7 '+sg.ns+' smp (int8 display cache, '+(sg.streamCube?'streaming, LRU '+sg.cap+' tiles':Math.round(sg.cube.length/1048576)+' MB')+')')}
 $('bCache').onclick=()=>$('cacheDir').click();
 $('cacheDir').onchange=async e=>{
   const files=[...e.target.files];if(!files.length)return;
@@ -979,7 +1047,7 @@ async function refreshView(){
   if(!S.segy)return;
   if(S.vmode!=='sec'){
     syncPos();
-    if(S.vmode==='3d'||S.bg==='slice'||S.bg==='srgb'){if((!S.slice||S.bg==='srgb'&&!S.slice.rgb||S.bg==='slice'&&S.slice.rgb)&&(S.segy.cube||S.segy.file.size<=1.2e9))await loadSlice(S.tms)}
+    if(S.vmode==='3d'||S.bg==='slice'||S.bg==='srgb'){if((!S.slice||S.bg==='srgb'&&!S.slice.rgb||S.bg==='slice'&&S.slice.rgb)&&(S.segy.cube||S.segy.streamCube||S.segy.file.size<=1.2e9))await loadSlice(S.tms)}
     if(S.vmode==='3d')await ensure3D();
     if(S.vmode==='map')mapFit();
     if(S.vmode==='map'&&S.bg==='hslice')await ensureHS();
@@ -999,7 +1067,7 @@ function decodeOne(sg,dv,o){const le=sg.le;switch(sg.fmt){case 5:return dv.getFl
 async function loadSlice(tms){
   const s=S.segy;if(!s||!s.is3d)return;
   const si=Math.max(0,Math.min(s.ns-1,Math.round(tms/s.dt)));
-  const rgb=S.bg==='srgb';
+  const rgb=S.bg==='srgb'&&!s.streamCube; /* streaming cubes: amplitude slices via tiles; RGB preview comes with the zoom-aware increment */
   const fk=rgb?['f1','f2','f3'].map(fval).join(','):'';
   if(S.slice&&S.slice.si===si&&!!S.slice.rgb===rgb&&(!rgb||S.slice.fk===fk)&&(rgb||(S.slice.stride||1)===(s.file.size>BIGSLICE&&!$('sliceFull').checked?Math.max(2,Math.min(8,Math.ceil(s.file.size/1e9))):1)))return;
   const job=++sliceJob;const total=s.nIL*s.nXL;
@@ -1007,12 +1075,16 @@ async function loadSlice(tms){
   if(rgb){kern=['f1','f2','f3'].map(id=>{const f=fval(id),sg=5/(2*Math.PI*f)/dt;const w=Math.min(60,Math.ceil(3*sg));const kc=[],ks=[];
     for(let k=-w;k<=w;k++){const g=Math.exp(-k*k/(2*sg*sg)),ph=2*Math.PI*f*k*dt;kc.push(g*Math.cos(ph));ks.push(g*Math.sin(ph))}
     hw=Math.max(hw,w);return {kc,ks,w,norm:w+1}})}
-  const data=rgb?null:new Float32Array(total);
+  let data=rgb?null:new Float32Array(total);
   const ch=rgb?[0,1,2].map(()=>({re:new Float32Array(total),im:new Float32Array(total)})):null;
   const per=Math.max(1,Math.floor(48e6/s.tsize));
   const k0=rgb?Math.max(0,si-hw):si,k1=rgb?Math.min(s.ns-1,si+hw):si;
   const stride=(!rgb&&s.file.size>BIGSLICE&&!$('sliceFull').checked)?Math.max(2,Math.min(8,Math.ceil(s.file.size/1e9))):1;
-  if(s.cube){const cu=s.cube,sc2=s.scale,nsz=s.ns;
+  if(s.streamCube){
+    S.slice={si,tms:si*s.dt,rgb:false,data:s.overviewSlice(si),clip:clipOf(s.overviewSlice(si)),stride:1,overview:true};S.tex.ts=null;
+    $('sliceInfo').textContent='Time slice preview from overview LOD; loading full resolution tiles\u2026';draw();
+    data=await s.sliceZ(si,f=>{$('sliceInfo').textContent='Reading time slice tiles: '+Math.round(f*100)+'%'})}
+  else if(s.cube){const cu=s.cube,sc2=s.scale,nsz=s.ns;
     if(!rgb){for(let n2=0;n2<total;n2++)data[n2]=cu[n2*nsz+si]*sc2}
     else for(let n2=0;n2<total;n2++){const b2=n2*nsz;
       for(let t=k0;t<=k1;t++){const v=cu[b2+t]*sc2,kk=t-si;
@@ -3325,6 +3397,18 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     if(_tok.includes('surfsec')){S.type='il';S.k=27;S.ilK=27;await showSection(true)}
     else if(_tok.includes('surf3d')){S.show.sf=true;setView('3d');await ensure3D();draw()}
     else if(_tok.includes('surfmap')){setView('map');if(!S.slice)await loadSlice(500);draw()}}
+  if(_tok.includes('cstream')){const c={};
+    try{const g=async n=>{const r=await fetch('f3cache/f3/'+n);if(!r.ok)throw new Error(n);return r.blob()};
+     const sg=await openCache(g,{forceStream:true,tiles:64}); /* small cap to prove eviction */
+     c.streaming=!!sg.streamCube;c.ov=sg.ovLod.dims;
+     await attachCache(sg);S.type='il';S.k=400;await showSection(true);
+     const ns=S.segy.ns;c.sec={nx:S.sec.nx,tr:[+S.sec.data[700*ns+100].toFixed(1),+S.sec.data[700*ns+200].toFixed(1)]};
+     const sx=await S.segy.section('xl',700);c.xlnx=sx.nx;c.xlTr=+sx.data[400*ns+100].toFixed(1);
+     setView('map');await loadSlice(400);draw();c.sliceOk=!!(S.slice&&S.slice.data&&!S.slice.overview);
+     c.sliceVal=+S.slice.data[400*S.segy.nXL+700].toFixed(1);
+     c.lru=S.segy.lru.size;c.cap=S.segy.cap;
+    }catch(e){c.err=e.message}
+    window.CSTREAM=c}
   if(_tok.includes('dfolder')){const c={};
     try{const buf=await (await fetch('f3/f3_3il.sgy')).arrayBuffer();
      const file=new File([buf],'f3_3il.sgy');const sg=new Segy(file);await sg.init(189,193);
