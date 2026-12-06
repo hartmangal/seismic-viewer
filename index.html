@@ -47,7 +47,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   <input type="file" id="fileJson" hidden accept=".json">
   <button id="bCsv"></button>
   <span style="width:14px"></span>
-  <span class="tabs"><button id="vSec" class="on">Section</button><button id="vMap">Map</button><button id="v3d">3D</button></span><button id="avoBtn" title="AVO / DHI checks on synthetic angle stacks">AVO (synthetic)</button>
+  <span class="tabs"><button id="vSec" class="on">Section</button><button id="vMap">Map</button><button id="v3d">3D</button></span><button id="avoBtn" title="AVO / DHI checks on synthetic angle stacks">AVO (synthetic)</button><button id="qiBtn" title="Quantitative interpretation and crossplots (add-on module qi.js)">QI / Crossplots</button>
 </header>
 <main>
 <aside>
@@ -1400,6 +1400,7 @@ function mkPoint(e){
   if(S.type==='il'){p.il=ilNum(S.k);p.xl=xlNum(xi)}else{p.xl=xlNum(S.k);p.il=ilNum(xi)}
   return p}
 function addPoint(p){
+  try{if(window.SV)SV._pick(p)}catch(e){}
   const it=S.items[S.sel];if(!it){status(T('noitem'));return}
   p.stick=it.stick||0;
   // horizon: one pick per trace; replace
@@ -2826,7 +2827,32 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
 
   document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'')+(window.SHPCHK?' '+JSON.stringify(window.SHPCHK):'');
 })();
+
+/* ===== Host API for add-on modules (window.SV). Read-only views of viewer data; no network. ===== */
+window.SV=(function(){
+  const picks=[];let hl=null;
+  const geo=()=>{const g=S.segy;if(!g)return null;return {is3d:!!g.is3d,nIL:g.nIL,nXL:g.nXL,ns:g.ns,dtMs:g.dt,il0:g.il0,ilStep:g.ilStep,xl0:g.xl0,xlStep:g.xlStep}};
+  return {
+    version:1,
+    getGeometry:geo,
+    /* current section: data is the viewer's own Float32Array, trace-major (index trace*ns+sample). Do not modify it. */
+    getSection(){if(!S.segy||!S.sec)return null;const g=geo();const num=S.type==='il'?g.il0+S.k*g.ilStep:g.xl0+S.k*g.xlStep;return {type:S.type,k:S.k,number:num,nx:S.sec.nx,ns:g.ns,dtMs:g.dtMs,data:S.sec.data,geometry:g}},
+    /* angle stacks loaded in the AVO panel, for the current section; resolves to [{label,angleDeg,name,nx,ns,data}] */
+    async getAngleStacks(){const out=[];for(const sl of AVO.slots){if(!sl.seg)continue;try{const sec=await sl.seg.section(S.type,S.k);out.push({label:sl.label,angleDeg:sl.ang,name:sl.name,nx:sec.nx,ns:S.segy.ns,data:sec.data})}catch(e){out.push({label:sl.label,angleDeg:sl.ang,name:sl.name,error:e.message})}}return out},
+    /* wells in the project: {name, kb, depthUnit, nrows, curves:[{name,unit,data:Float32Array|Array}], tops:[{name,md}], hasDeviation} */
+    getWells(){return PROJ.datasets.filter(d=>d.type==='well').map(d=>({id:d.id,name:d.name,kb:d.w.kb||0,depthUnit:d.w.depthUnit,nrows:d.w.nrows,curves:d.w.curves,tops:d.tops||[],hasDeviation:!!d.dev}))},
+    /* store a highlight request (mask array or list of {trace,sample}); drawing it on the section is not implemented yet */
+    highlight(maskOrList,tag){hl={tag:tag||'',data:maskOrList};draw()},
+    getHighlight(){return hl},
+    onPick(cb){if(typeof cb==='function')picks.push(cb)},
+    _pick(p){for(const f of picks){try{f(p)}catch(e){}}},
+    /* put an element into the viewer as a floating panel, returns the panel */
+    openPanel(el,title){const old=document.getElementById('svPanel');if(old)old.remove();const p=document.createElement('div');p.id='svPanel';p.style.cssText='position:fixed;inset:40px;z-index:50;background:#1b2128;color:#e6edf3;border:1px solid #6b7785;border-radius:6px;overflow:auto;padding:8px';const h=document.createElement('div');h.style.cssText='display:flex;justify-content:space-between;margin-bottom:6px';const t=document.createElement('b');t.textContent=title||'Module';const c=document.createElement('button');c.textContent='Close';c.onclick=()=>p.remove();h.append(t,c);p.append(h,el);document.body.append(p);return p}
+  };
+})();
+(function(){const b=document.getElementById('qiBtn');if(b)b.onclick=()=>{if(window.QI&&window.QI.open)window.QI.open();else alert('The QI module is not loaded.')}})();
 </script>
+<script src="qi.js" onerror="void 0"></script>
 </body>
 </html>
 
