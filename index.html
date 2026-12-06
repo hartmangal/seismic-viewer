@@ -767,22 +767,23 @@ async function ensure3D(){
   sliceImg();
 }
 /* fast IDW: same weights (1/(d2+1)^2) as before, but only picks within a bucket window are summed (weights farther than ~48 index units are below 2e-7 of a neighbour). P:[{a,b,t}] in index units. */
-function idwGrid(P,nIL,nXL,gx,gy,maxd){
+function idwGrid(P,nIL,nXL,gx,gy,maxd,opts){
   const v=new Float32Array(gx*gy).fill(NaN),C=16,bw=Math.ceil(nXL/C)+1,bh=Math.ceil(nIL/C)+1,B=new Array(bw*bh);
   for(const q of P){const ci=Math.max(0,Math.min(bw-1,Math.floor(q.b/C))),cj=Math.max(0,Math.min(bh-1,Math.floor(q.a/C))),k=cj*bw+ci;(B[k]||(B[k]=[])).push(q)}
   const maxR=Math.ceil(maxd/C)+1;let mn=Infinity,mx=-Infinity;
   for(let j=0;j<gy;j++){const a=gy>1?j/(gy-1)*(nIL-1):0,cj=Math.max(0,Math.min(bh-1,Math.floor(a/C)));
     for(let i=0;i<gx;i++){const b=gx>1?i/(gx-1)*(nXL-1):0,ci=Math.max(0,Math.min(bw-1,Math.floor(b/C)));
+      const cb=opts&&opts.barr?sideMaskOf(opts.barr,opts.af,a,b):-1;
       let R=3,sw=0,st=0,best=Infinity,found=false;
       for(;R<=Math.max(3,maxR);R=R<3?3:R+4){
         sw=0;st=0;best=Infinity;found=false;
         for(let y=Math.max(0,cj-R);y<=Math.min(bh-1,cj+R);y++)for(let x=Math.max(0,ci-R);x<=Math.min(bw-1,ci+R);x++){const L=B[y*bw+x];if(!L)continue;
-          for(const q of L){const da=q.a-a,db=q.b-b,d2=da*da+db*db;if(d2<best)best=d2;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t;found=true}}
+          for(const q of L){if(q.sb!==undefined&&q.sb!==cb)continue;const da=q.a-a,db=q.b-b,d2=da*da+db*db;if(d2<best)best=d2;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t;found=true}}
         if(found)break}
       if(!found||best>maxd*maxd)continue;
       const R2=Math.ceil(4*Math.sqrt(best)/C)+1; /* sparse picks: widen the window so far picks still count (weight falls as distance^-4) */
       if(R2>R){sw=0;st=0;for(let y=Math.max(0,cj-R2);y<=Math.min(bh-1,cj+R2);y++)for(let x=Math.max(0,ci-R2);x<=Math.min(bw-1,ci+R2);x++){const L=B[y*bw+x];if(!L)continue;
-          for(const q of L){const da=q.a-a,db=q.b-b,d2=da*da+db*db;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t}}}
+          for(const q of L){if(q.sb!==undefined&&q.sb!==cb)continue;const da=q.a-a,db=q.b-b,d2=da*da+db*db;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t}}}
       const t=st/sw;v[j*gx+i]=t;if(t<mn)mn=t;if(t>mx)mx=t}}
   return {v,mn,mx}}
 /* ---------- Fault interpretation: stick list, plane fit with bootstrap uncertainty, map trace, 3D mesh ---------- */
@@ -831,7 +832,7 @@ function faultFit(it){
   const P=it.points.map(p=>{const q=ptIdx(p),xy=aff2xy(af,q.a,q.b);return [xy[0],xy[1],p.t*dom]});
   const il=new Set(it.points.map(p=>p.il)),xl=new Set(it.points.map(p=>p.xl));
   if(il.size===1||xl.size===1){out.note='All points lie in one inline or one crossline, so the plane is just that section. Pick sticks on at least two different lines.';return out}
-  const f=planeOf(P);out.ok=true;out.strike=f.strike;out.dipDir=f.dipDir;out.dip=f.dip;out.rms=f.rms;out.c=f.c;out.n=P.length;out.hasV=V>0;out.planarity=f.lam[1]>1e-9?f.lam[0]/f.lam[1]:0;
+  const f=planeOf(P);out.ok=true;out.nrm=f.n;out.strike=f.strike;out.dipDir=f.dipDir;out.dip=f.dip;out.rms=f.rms;out.c=f.c;out.n=P.length;out.hasV=V>0;out.planarity=f.lam[1]>1e-9?f.lam[0]/f.lam[1]:0;
   out.aff=af;
   /* bootstrap, fixed seed */
   let seed=12345;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};const dips=[],str=[];
@@ -852,7 +853,8 @@ function faultPanel(){
   const row=document.createElement('div');row.className='row';
   const ns=document.createElement('button');ns.textContent='New stick';ns.title='Start a new stick here (otherwise a new stick starts when you change line)';ns.onclick=()=>{it.stick=(it.stick||0)+1;faultPanel()};
   const lv=document.createElement('label');lv.textContent='Velocity m/s ';const vi=document.createElement('input');vi.type='number';vi.style.width='72px';vi.value=it.faultV||'';vi.title='Constant velocity for time-to-depth of the dip (optional)';vi.onchange=()=>{it.faultV=+vi.value||0;S.rev++;draw();faultPanel();autosave()};lv.append(vi);
-  row.append(ns,lv);box.append(row);
+  const lc=document.createElement('label');lc.textContent=' Cuts horizons/volumes ';lc.title='Treat this fault as a sealed barrier: horizon grids do not interpolate across it and volumetrics split into compartments';const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!it.cut;cb.onchange=()=>{it.cut=cb.checked;S.rev++;draw();faultPanel();autosave()};lc.append(cb);
+  row.append(ns,lv,lc);box.append(row);
   const g=faultSticksFull(it),ord=faultOrder(it);
   for(const k of ord){const a=g[k],ts=a.map(p=>p.t),r=document.createElement('div');r.className='row';
     const lines=[...new Set(a.map(p=>S.segy&&!S.segy.is3d?'pos '+p.xl:(p.xl===a[0].xl&&a.every(q=>q.xl===a[0].xl)?'XL '+a[0].xl:(a.every(q=>q.il===a[0].il)?'IL '+a[0].il:'mixed'))))][0];
@@ -891,6 +893,20 @@ function volCalc(o){
   const sum=fn=>{let g=0,a=0,n=0,mx=0,mn=Infinity;for(let k=0;k<gx*gy;k++){const d=thick[k];if(isNaN(d))continue;n++;a+=cellArea;mx=Math.max(mx,d);mn=Math.min(mn,d);g+=fn(d)*cellArea}return {grv:g,area:a,n,mx,mn}};
   const base0=sum(d=>d*V/2000);
   if(!base0.n){out.note='No closed cells: nowhere is the base/contact below the top horizon where both exist.';return out}
+  {const barr=faultBarriers(base0?0:0)||faultBarriers(0);const barrAny=faultBarriers(0);
+   const barr2=[];for(const f of cutFaults()){const fit=f._fit&&f._fit.ok?f._fit:faultFit(f);if(fit.ok)barr2.push({fit,dom:f.faultV>0?f.faultV/2000:0.5,name:f.name})}
+   if(barr2.length){
+    const groups={},mk=new Uint8Array(gx*gy).fill(255);
+    for(let k=0;k<gx*gy;k++){const dd=thick[k];if(isNaN(dd))continue;
+      const ci=k%gx,cj=(k-ci)/gx,a=gy>1?cj/(gy-1)*(s.nIL-1):0,b=gx>1?ci/(gx-1)*(s.nXL-1):0,xy=aff2xy(af,a,b);
+      let m=0;barr2.forEach((B,bi)=>{const L=barrierOf(B.fit,(gt.v[k]+dd/2)*B.dom);if(L&&barrSide(L,xy[0],xy[1]))m|=1<<bi});
+      (groups[m]=groups[m]||{n:0,area:0,grv:0});const gg=groups[m];gg.n++;gg.area+=cellArea;gg.grv+=dd*V/2000*cellArea;mk[k]=m}
+    const sorted=Object.keys(groups).map(Number).sort((x,y)=>groups[y].grv-groups[x].grv),idx={};
+    sorted.forEach((m,ix)=>idx[m]=ix);
+    out.comps=sorted.map((m,ix)=>({label:String.fromCharCode(65+ix),n:groups[m].n,area:groups[m].area,grv:groups[m].grv}));
+    out.cellBlk=mk.map?null:null;
+    const blk=new Uint8Array(gx*gy);for(let k=0;k<gx*gy;k++)blk[k]=mk[k]===255?255:idx[mk[k]];
+    out.cellBlk=blk;out.compFaults=barr2.map(B=>B.name)}}
   /* Monte Carlo, fixed seed: velocity uniform +-vu%, each surface gets one correlated time shift uniform +-tu ms per realization */
   let seed=777;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
   const vu=+o.vu||0,tu=+o.tu||0,N=500,gs=[];
@@ -909,7 +925,8 @@ function volText(r){
   return 'GRV ('+r.topName+(r.baseName?' to '+r.baseName:'')+(r.contact!=null?(r.baseName?', capped at':' down to')+' contact '+r.contact+' ms':'')+'): '+volFmt(r.grv)
     +(r.vu||r.tu?' (P10 '+volFmt(r.p10)+', P50 '+volFmt(r.p50)+', P90 '+volFmt(r.p90)+')':'')
     +'. Area '+(r.area/1e6).toFixed(2)+' km2, '+r.cells+' cells. Gross thickness mean '+r.thMean.toFixed(0)+' ms ('+(r.thMean*r.V/2000).toFixed(0)+' m), max '+r.thMax.toFixed(0)+' ms ('+(r.thMax*r.V/2000).toFixed(0)+' m).'
-    +' Assumptions: constant velocity '+r.V+' m/s, depth = velocity x TWT / 2; IDW-gridded picks (200x200 cells, interpolation error not included); no fault compartmentalization.'
+    +(r.comps?' Compartments (sealed fault barriers: '+r.compFaults.join(', ')+'): '+r.comps.map(cc=>cc.label+' '+volFmt(cc.grv)+' / '+(cc.area/1e6).toFixed(2)+' km2').join(', ')+'. Each compartment is summed on its own side of every barrier; horizon grids do not interpolate across barriers.':'')
+    +' Assumptions: constant velocity '+r.V+' m/s, depth = velocity x TWT / 2; IDW-gridded picks (200x200 cells, interpolation error not included)'+(r.comps?'; faults treated as sealed barriers, no cross-fault interpolation or volume sharing':'; no fault compartmentalization')+'.'
     +(r.vu||r.tu?' Uncertainty: 500 fixed-seed Monte Carlo samples, velocity uniform +-'+r.vu+'%, each surface shifted together by a uniform +-'+r.tu+' ms time error per sample (picking bias within a surface is correlated, the two surfaces are independent).':' No uncertainty ranges: set velocity +- % and picking +- ms above to get P10/P50/P90.')}
 function volPanel(){
   const box=$('volPanel');if(!box)return;box.innerHTML='';box.hidden=false;
@@ -949,16 +966,41 @@ function volMapOutline(ctx,mX,mY,s){ /* dotted boundary of the positive-thicknes
     if(!at(j,i-1)){ctx.moveTo(x0,y0);ctx.lineTo(x0,y1)}
     if(!at(j,i+1)){ctx.moveTo(x1,y0);ctx.lineTo(x1,y1)}}
   ctx.setLineDash([4,4]);ctx.lineWidth=5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=2.5;ctx.strokeStyle='#fff';ctx.stroke();ctx.setLineDash([]);
+  if(r.comps&&r.cellBlk){const cx=[],cy=[],cn=[];r.comps.forEach(()=>{cx.push(0);cy.push(0);cn.push(0)});
+    for(let j=0;j<gy;j++)for(let i=0;i<gx;i++){const b2=r.cellBlk[j*gx+i];if(b2===255)continue;cx[b2]+=i;cy[b2]+=j;cn[b2]++}
+    ctx.font='bold 14px system-ui';ctx.textAlign='center';r.comps.forEach((cc,b2)=>{if(!cn[b2])return;const x=mX(cx[b2]/cn[b2]*cw),y=mY(cy[b2]/cn[b2]*ch);const t2=cc.label+' '+volFmt(cc.grv);ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(t2,x,y);ctx.fillStyle='#fff';ctx.fillText(t2,x,y)})}
   ctx.font='bold 12px system-ui';ctx.textAlign='left';const l='GRV '+volFmt(r.grv)+(r.vu||r.tu?' (P10..P90 '+volFmt(r.p10)+'..'+volFmt(r.p90)+')':'');
   ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(l,mX(0)+6,mY(0)+16);ctx.fillStyle='#fff';ctx.fillText(l,mX(0)+6,mY(0)+16)}
+/* ---------- Fault barriers: cut horizon grids and split volumes along fitted fault planes ---------- */
+function cutFaults(){return S.items.filter(i=>i.kind==='fault'&&i.cut&&i.visible!==false)}
+function barrierOf(f,zq){ /* intersection of the fitted plane with the horizontal level zq, as a 2D line (point m + direction d) in X/Y */
+  if(!f||!f.ok||!f.nrm)return null;
+  const sr=f.strike*Math.PI/180,d=[Math.sin(sr),Math.cos(sr)],n=f.nrm,c=f.c;
+  const v=[-n[2]*d[1],n[2]*d[0],n[0]*d[1]-n[1]*d[0]]; /* in-plane direction with a z component */
+  if(Math.abs(v[2])<1e-9)return {mx:c[0],my:c[1],dx:d[0],dy:d[1]};
+  const g=(zq-c[2])/v[2];
+  return {mx:c[0]+g*v[0],my:c[1]+g*v[1],dx:d[0],dy:d[1]}}
+function barrSide(L,x,y){return (L.dx*(y-L.my)-L.dy*(x-L.mx))>=0?1:0}
+function faultBarriers(tms){ /* active barrier lines at a given TWT (ms); null when none apply */
+  const s=S.segy,af=s&&s.aff;if(!af||!s.is3d)return null;
+  const out=[];
+  for(const f of cutFaults()){
+    const fit=f._fit&&f._fit.ok?f._fit:faultFit(f);if(!fit.ok)continue;
+    const dom=f.faultV>0?f.faultV/2000:0.5;
+    const L=barrierOf(fit,tms*dom);if(L)out.push({L,name:f.name,fit,dom})}
+  return out.length?out:null}
+function sideMaskOf(barr,af,a,b){const xy=aff2xy(af,a,b);let m=0;barr.forEach((B,i)=>{m|=barrSide(B.L,xy[0],xy[1])<<i});return m}
 /* horizon gridding (inverse distance weighting, local) */
 function gridHorizon(it,gx,gy){
-  const s=S.segy;const key=it.id+':'+S.rev+':'+gx+'x'+gy;
+  const s=S.segy;const key=it.id+':'+S.rev+':'+gx+'x'+gy+':'+cutFaults().map(f=>f.id).join('-');
   S.gridCache=S.gridCache||{};if(S.gridCache[key])return S.gridCache[key];
   const m=new Map();
   for(const p of it.points)m.set(p.il+','+p.xl,{a:(p.il-s.il0)/s.ilStep,b:(p.xl-s.xl0)/s.xlStep,t:p.t});
   const P=[...m.values()];if(P.length<3){S.gridCache[key]=null;return null}
-  const maxd=0.3*Math.hypot(s.nIL,s.nXL);const {v,mn,mx}=idwGrid(P,s.nIL,s.nXL,gx,gy,maxd);
+  const maxd=0.3*Math.hypot(s.nIL,s.nXL);let opts=null;
+  {const tm=P.reduce((x,q)=>x+q.t,0)/P.length,barr=faultBarriers(tm);
+   if(barr){for(const q of P)q.sb=sideMaskOf(barr,s.aff,q.a,q.b);opts={barr,af:s.aff}}}
+  const {v,mn,mx}=idwGrid(P,s.nIL,s.nXL,gx,gy,maxd,opts);
   if(mn===Infinity){S.gridCache[key]=null;return null}
   const r={gx,gy,v,mn,mx};S.gridCache[key]=r;
   const ks=Object.keys(S.gridCache);if(ks.length>24)delete S.gridCache[ks[0]];
@@ -1347,10 +1389,10 @@ function renderItems(){
 
 /* ---------- save / export ---------- */
 function stateObj(){return {version:1,file:S.segy?{name:S.segy.file.name,size:S.segy.file.size,dt_ms:S.segy.dt}:null,
-  items:S.items.map(i=>({kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points,faultV:i.faultV||0})),vol:S.vol?{topName:(volItem(S.vol.topId)||{}).name||null,baseName:S.vol.baseId?(volItem(S.vol.baseId)||{}).name||null:null,contact:S.vol.contact,v:S.vol.v,vu:S.vol.vu,tu:S.vol.tu}:null}}
+  items:S.items.map(i=>({kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points,faultV:i.faultV||0,cut:i.cut||false})),vol:S.vol?{topName:(volItem(S.vol.topId)||{}).name||null,baseName:S.vol.baseId?(volItem(S.vol.baseId)||{}).name||null:null,contact:S.vol.contact,v:S.vol.v,vu:S.vol.vu,tu:S.vol.tu}:null}}
 function autosave(){if(!S.fileKey)return;try{localStorage.setItem(S.fileKey,JSON.stringify(stateObj()))}catch(e){}}
 function restoreAuto(){try{const j=localStorage.getItem(S.fileKey);if(j)applyState(JSON.parse(j))}catch(e){}}
-function applyState(o){S.rev++;S.volR=null;S.vol=null;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));if(o.vol){const byN=n=>{const it=S.items.find(i=>i.kind==='horizon'&&i.name===n);return it?it.id:0};S.vol={topId:byN(o.vol.topName),baseId:o.vol.baseName?byN(o.vol.baseName):0,contact:o.vol.contact,v:o.vol.v,vu:o.vol.vu,tu:o.vol.tu}};S.sel=S.items.length?0:-1;renderItems()}
+function applyState(o){S.rev++;S.volR=null;S.vol=null;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],cut:i.cut||false,stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));if(o.vol){const byN=n=>{const it=S.items.find(i=>i.kind==='horizon'&&i.name===n);return it?it.id:0};S.vol={topId:byN(o.vol.topName),baseId:o.vol.baseName?byN(o.vol.baseName):0,contact:o.vol.contact,v:o.vol.v,vu:o.vol.vu,tu:o.vol.tu}};S.sel=S.items.length?0:-1;renderItems()}
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 function csv(){
   const rows=['kind,name,stick,inline,crossline,twt_ms'];
@@ -2545,6 +2587,22 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     S.vol.contact='';S.vol.vu=10;const r3=volCalc(S.vol);c.unc={p10r:+(r3.p10/r3.grv).toFixed(3),p50r:+(r3.p50/r3.grv).toFixed(3),p90r:+(r3.p90/r3.grv).toFixed(3)};
     S.sel=S.items.indexOf(ha);S.volR=r3;renderItems();c.panel=$('volPanel').innerText.slice(0,220);
     window.VOLCHK=c;if(_tok.includes('volmap')){setView('map');S.bg='hor';draw()}}
+  if(_tok.includes('cuttest')){const c={};await ensureAff();
+    addItem('fault');const ft=S.items[S.sel];ft.name='BarrierFault';ft.faultV=2000;ft.cut=true;
+    let stick=0;for(const i2 of [10,20,30,40,50]){stick++;for(let z=200;z<=800;z+=100)ft.points.push({il:100+i2,xl:300+45+(z-500)*0.0035,t:z,stick:stick})}
+    const f0=faultFit(ft);ft._fit=f0;c.fit={ok:f0.ok,strike:+(f0.strike%180).toFixed(1),dip:+f0.dip.toFixed(1)}; /* true plane: strike 0, dip 85 */
+    addItem('horizon');const ht=S.items[S.sel];ht.name='CutTop';
+    for(let a2=0;a2<=59;a2+=5)for(let b2=0;b2<=89;b2+=5)ht.points.push({il:100+a2,xl:300+b2,t:b2<45?400:500,stick:0});
+    addItem('horizon');const hb=S.items[S.sel];hb.name='CutBase';
+    for(let a2=0;a2<=59;a2+=5)for(let b2=0;b2<=89;b2+=5)hb.points.push({il:100+a2,xl:300+b2,t:700,stick:0});
+    const cellAt=(g,b2)=>g.v[100*200+Math.round(b2/89*199)];
+    const gc=gridHorizon(ht,200,200);c.cutW=+cellAt(gc,40).toFixed(1);c.cutE=+cellAt(gc,50).toFixed(1);c.cut44=+cellAt(gc,44).toFixed(1);
+    ft.cut=false;S.rev++;const gn=gridHorizon(ht,200,200);c.nocut44=+cellAt(gn,44).toFixed(1);
+    ft.cut=true;S.rev++;
+    S.vol={topId:ht.id,baseId:hb.id,contact:'',v:2000,vu:0,tu:0};
+    const r=volCalc(S.vol);c.vol={ok:r.ok,nComp:r.comps?r.comps.length:0,comps:r.comps?r.comps.map(x=>({l:x.label,grv:Math.round(x.grv),area:Math.round(x.area)})):null,ratio:r.comps&&r.comps.length===2?+(r.comps[0].grv/r.comps[1].grv).toFixed(2):null};
+    S.volR=r;renderItems();c.panel=$('volPanel').innerText.slice(0,300);
+    window.CUTCHK=c;if(_tok.includes('cutmap')){setView('map');S.bg='hor';draw()}}
   document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'')+(window.SHPCHK?' '+JSON.stringify(window.SHPCHK):'');
 })();
 </script>
