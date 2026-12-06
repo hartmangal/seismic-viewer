@@ -54,6 +54,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   <h1 id="t_title">Seismic Viewer MVP</h1>
   <button id="bOpen"></button>
   <button id="bCache" title="Open a folder with an svcache1 cache (manifest.json plus tiles), for very large cubes like F3. Everything stays on your computer.">Open cache folder…</button>
+  <button id="bCacheBuild" title="Build an svcache1 cache folder from the loaded SEG-Y (for very large cubes). Everything stays on your computer.">Build cache…</button>
   <button id="bSec" title="Security and privacy: what this page loads, stores and sends, plus a pinned offline copy">Security</button>
   <button id="bMl" title="ML faults: run a local, user-supplied model on the current section. Opt-in, nothing is uploaded">ML</button>
   <button id="bDemo"></button>
@@ -193,6 +194,17 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 </div>
 <input type="file" id="mlFile" accept=".json,.svml1.json" style="display:none">
 <input type="file" id="cacheDir" webkitdirectory style="display:none">
+<div id="cachePan" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99;align-items:center;justify-content:center">
+ <div style="background:var(--panel);border:1px solid var(--line);border-radius:8px;max-width:560px;width:92vw;padding:14px 16px">
+  <h2 style="margin:0 0 8px;font-size:15px">Build a local cache (svcache1)</h2>
+  <div id="cacheBody" style="font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap"></div>
+  <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
+   <button id="bCacheGo">Pick folder and build</button>
+   <button id="bCacheCancel">Cancel</button>
+   <button id="bCacheClose">Close</button>
+  </div>
+ </div>
+</div>
 <div id="secPan" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:99;align-items:center;justify-content:center">
  <div style="background:var(--panel);border:1px solid var(--line);border-radius:8px;max-width:740px;width:92vw;max-height:84vh;overflow:auto;padding:14px 16px">
   <h2 style="margin:0 0 8px;font-size:15px">Security and privacy</h2>
@@ -463,6 +475,104 @@ $('cacheDir').onchange=async e=>{
   const byRel=new Map(files.map(f=>[f.webkitRelativePath.split('/').slice(1).join('/'),f]));
   try{status('Reading cache manifest\u2026');projStash();const sg=await openCache(n=>byRel.get(n));await attachCache(sg)}
   catch(err){console.error(err);status('Cache open failed: '+err.message)}};
+/* ===== cache builder: SEG-Y (loaded) -> svcache1 folder, fully local ===== */
+function cbMaxAbsInto(src,sni,snx,snz,dst){ /* max-abs 2x decimate, edge-safe */
+  const dni=Math.ceil(sni/2),dnx=Math.ceil(snx/2),dnz=Math.ceil(snz/2);
+  for(let i=0;i<dni;i++)for(let j=0;j<dnx;j++)for(let k=0;k<dnz;k++){
+    let best=0,bm=-1;
+    for(let a=0;a<2;a++){const ii=2*i+a;if(ii>=sni)continue;for(let b=0;b<2;b++){const jj=2*j+b;if(jj>=snx)continue;
+      for(let c=0;c<2;c++){const kk=2*k+c;if(kk>=snz)continue;const v=src[(ii*snx+jj)*snz+kk],m=v<0?-v:v;if(m>bm){bm=m;best=v}}}}
+    dst[(i*dnx+j)*dnz+k]=best}
+  return [dni,dnx,dnz]}
+async function buildCacheFromSegy(sg,write,prog,tok){
+  if(!sg||!sg.is3d)throw new Error('Cache building needs a 3D SEG-Y loaded.');
+  const ni=sg.nIL,nx=sg.nXL,ns=sg.ns,ts=sg.tsize,TI=64,TX=64,TZ=128;
+  /* scale: 99.9th percentile of |amp| over a trace stride, capped at ~200k samples */
+  const stride=Math.max(1,Math.floor(ni*nx/(200000/ns)));
+  const samp=[];const tmp=new Float32Array(ns);
+  for(let tr=0;tr<ni*nx;tr+=stride){const dv=new DataView(await sg.file.slice(3600+tr*ts,3600+(tr+1)*ts).arrayBuffer());
+    sg.decode(dv,240,tmp,0);for(let t=0;t<ns;t+=Math.max(1,Math.floor(ns/200)))samp.push(Math.abs(tmp[t]));
+    if(tok&&tok.cancel)throw new Error('cancel')}
+  samp.sort((a,b)=>a-b);const p=samp[Math.floor(samp.length*0.999)]||1,scale=p/120;
+  prog(0.02,'scale '+scale.toFixed(2)+' from '+samp.length+' samples');
+  const nL1i=Math.ceil(ni/2),nL1x=Math.ceil(nx/2),nL1z=Math.ceil(ns/2);
+  const lod1=new Int8Array(nL1i*nL1x*nL1z);
+  const bands=Math.ceil(ni/TI);let tiles=0;
+  const totalTiles=bands*Math.ceil(nx/TX)*Math.ceil(ns/TZ);
+  for(let b=0;b<bands;b++){
+    const i0=b*TI,bn=Math.min(TI,ni-i0),band=new Int8Array(bn*nx*ns),fr=new Float32Array(ns);
+    for(let r=0;r<bn;r++){const dv=new DataView(await sg.file.slice(3600+(i0+r)*nx*ts,3600+(i0+r+1)*nx*ts).arrayBuffer());
+      for(let j=0;j<nx;j++){sg.decode(dv,j*ts+240,fr,0);const bo=(r*nx+j)*ns;
+        for(let t=0;t<ns;t++){let q=Math.round(fr[t]/scale);band[bo+t]=q>127?127:q<-127?-127:q}}
+      if(tok&&tok.cancel)throw new Error('cancel');
+      if(r%16===15)prog(0.02+0.78*((b+r/bn)/bands),'reading inlines '+(i0+r+1)+'/'+ni)}
+    /* lod0 tiles for this band */
+    for(let j0=0;j0<nx;j0+=TX)for(let k0=0;k0<ns;k0+=TZ){
+      const sj=Math.min(TX,nx-j0),sk=Math.min(TZ,ns-k0),tile=new Int8Array(bn*sj*sk);
+      for(let r=0;r<bn;r++)for(let w=0;w<sj;w++)tile.set(band.subarray((r*nx+j0+w)*ns+k0,(r*nx+j0+w)*ns+k0+sk),(r*sj+w)*sk);
+      await write('lod0/t'+String(b).padStart(2,'0')+'_'+String(j0/TX).padStart(2,'0')+'_'+String(k0/TZ).padStart(2,'0')+'.bin',new Blob([tile]));
+      tiles++;if(tiles%20===0)prog(0.02+0.78*((b+0.5)/bands),'writing tiles '+tiles+'/'+totalTiles)}
+    /* fold band into lod1 (max-abs over 2x2x2; band starts on even inline) */
+    for(let r=0;r+1<bn||bn%2&&r===bn-1;r+=2){const r2=r+1<bn?r+1:r;
+      for(let j=0;j<nx;j+=2){const j2=j+1<nx?j+1:j;
+        for(let t=0;t<ns;t+=2){const t2=t+1<ns?t+1:t;let best=0,bm=-1;
+          for(const rr of [r,r2])for(const jj of [j,j2])for(const tt of [t,t2]){const v=band[(rr*nx+jj)*ns+tt],m=v<0?-v:v;if(m>bm){bm=m;best=v}}
+          lod1[((i0+r)/2*nL1x+j/2)*nL1z+t/2]=best}}}
+    prog(0.02+0.78*((b+1)/bands),'band '+(b+1)+'/'+bands+' done')}
+  /* lods 2..3 */
+  const lods=[{level:0,dec:1,dims:[ni,nx,ns],tiles:totalTiles}];let cur=lod1,cd=[nL1i,nL1x,nL1z];
+  for(let L=1;L<=3;L++){
+    if(L>1){const nd=Math.ceil(cd[0]/2)*Math.ceil(cd[1]/2)*Math.ceil(cd[2]/2);const nx2=new Int8Array(nd);cd=cbMaxAbsInto(cur,cd[0],cd[1],cd[2],nx2);cur=nx2}
+    let cnt=0;const [ai,ax,az]=cd;
+    for(let i0=0;i0<ai;i0+=TI)for(let j0=0;j0<ax;j0+=TX)for(let k0=0;k0<az;k0+=TZ){
+      const si=Math.min(TI,ai-i0),sj=Math.min(TX,ax-j0),sk=Math.min(TZ,az-k0),tile=new Int8Array(si*sj*sk);
+      for(let q=0;q<si;q++)for(let w=0;w<sj;w++)tile.set(cur.subarray(((i0+q)*ax+(j0+w))*az+k0,((i0+q)*ax+(j0+w))*az+k0+sk),(q*sj+w)*sk);
+      await write('lod'+L+'/t'+String(i0/TI).padStart(2,'0')+'_'+String(j0/TX).padStart(2,'0')+'_'+String(k0/TZ).padStart(2,'0')+'.bin',new Blob([tile]));cnt++}
+    lods.push({level:L,dec:2**L,dims:cd.slice(),tiles:cnt});prog(0.8+0.18*(L/3),'lod'+L+': '+cnt+' tiles')}
+  const man={format:'svcache1',name:sg.file.name.replace(/\.sgy$|\.segy$/i,'')+' (cache built in Seismic Viewer)',
+    nil:ni,nxl:nx,ns,dt_ms:sg.dt,il_first:sg.il0,xl_first:sg.xl0,il_step:sg.ilStep,xl_step:sg.xlStep,
+    dtype:'int8',scale,tile:[TI,TX,TZ],lods,
+    provenance:'Built locally in the browser from '+sg.file.name+' ('+ni+'x'+nx+'x'+ns+'). No well or fault ground truth.',
+    note:'int8 quantized for display and interpretation support; not for attribute studies.'};
+  await write('manifest.json',new Blob([JSON.stringify(man,null,1)],{type:'application/json'}));
+  prog(1,'done: '+(totalTiles+lods[1].tiles+lods[2].tiles+lods[3].tiles+1)+' files');
+  return man}
+async function pickCacheWriter(){
+  if(!window.showDirectoryPicker)throw new Error('This browser cannot write folders (no File System Access API). Use Chrome or Edge.');
+  const dir=await showDirectoryPicker({mode:'readwrite'});
+  const dirs=new Map();
+  return async(path,blob)=>{
+    const parts=path.split('/');let h=dir;
+    for(let i=0;i<parts.length-1;i++){const key=parts.slice(0,i+1).join('/');
+      if(!dirs.has(key))dirs.set(key,await h.getDirectoryHandle(parts[i],{create:true}));
+      h=dirs.get(key)}
+    const fh=await h.getFileHandle(parts[parts.length-1],{create:true});
+    const w=await fh.createWritable();await w.write(blob);await w.close()}}
+const CBLD={tok:null,busy:false};
+async function cacheBuildFlow(){
+  const sg=S.segy;if(!sg||sg.cube){status('Load a 3D SEG-Y first (not a cache).');return}
+  if(!sg.is3d){status('Cache building needs a 3D SEG-Y.');return}
+  if(CBLD.busy)return;
+  const body=$('cacheBody');$('cachePan').style.display='flex';$('bCacheGo').disabled=false;$('bCacheCancel').disabled=true;
+  const est=Math.round(sg.nIL*sg.nXL*sg.ns*1.13/1048576);
+  body.textContent='File: '+sg.file.name+'\nCube: '+sg.nIL+' inlines x '+sg.nXL+' crosslines x '+sg.ns+' samples\nEstimated cache size: ~'+est+' MB (int8 + LOD levels)\nThe cache folder is written where you choose, on your computer. Nothing is uploaded. Open it later with "Open cache folder\u2026".';
+  $('bCacheGo').onclick=async()=>{
+    let write;try{write=await pickCacheWriter()}catch(e){body.textContent+='\n\n'+e.message;return}
+    CBLD.busy=true;CBLD.tok={cancel:false};$('bCacheGo').disabled=true;$('bCacheCancel').disabled=false;
+    try{const man=await buildCacheFromSegy(sg,write,(f,m)=>{body.textContent='Building cache\u2026 '+(f*100).toFixed(0)+'%\n'+m},CBLD.tok);
+      body.textContent='Cache built: '+man.lods.reduce((a,l)=>a+l.tiles,0)+' tiles + manifest.json\nCube: '+man.nil+' x '+man.nxl+' x '+man.ns+'\nOpen it any time with "Open cache folder\u2026".';status('Cache built.')}
+    catch(e){body.textContent+='\n\n'+(e.message==='cancel'?'Cancelled. Partial files may be in the folder.':'Failed: '+e.message)}
+    CBLD.busy=false;CBLD.tok=null;$('bCacheCancel').disabled=true};
+  $('bCacheCancel').onclick=()=>{if(CBLD.tok)CBLD.tok.cancel=true};
+  $('bCacheClose').onclick=()=>{if(!CBLD.busy)$('cachePan').style.display='none'}}
+$('bCacheBuild').onclick=cacheBuildFlow;
+/* offer after loading a big 3D SEG-Y (once per file) */
+let cacheOffered='';
+function maybeOfferCache(sg){
+  if(!sg||sg.cube||!sg.is3d||sg.file.size<400e6)return;
+  if(cacheOffered===S.fileKey)return;cacheOffered=S.fileKey;
+  status('Large cube ('+(sg.file.size/1e9).toFixed(1)+' GB). Consider "Build cache\u2026" for fast loading next time.');
+  cacheBuildFlow()}
 /* ---------- state ---------- */
 const S={vmode:'sec',ilK:0,xlK:0,rev:0,slice:null,tex:{},bg:'hor',grid:true,tms:0,cam:{az:-0.65,el:0.5,zoom:1,vex:1},mv:{s:1,ox:0,oy:0},show:{il:true,xl:true,ts:true,sf:true},dragging:false,segy:null,type:'il',k:0,sec:null,clip:1,pal:'gray',mode:'pick',
   items:[],sel:-1,view:{sx:1,sy:1,ox:0,oy:0},img:null,fileKey:'',undo:[],mouse:null,idCtr:1};
@@ -500,7 +610,7 @@ async function loadFileCore(file){
     await showSection(true);
     syncPos();setView(S.vmode);
     if(!sg.regular)$('banner').hidden=false,$('banner').textContent=T('irregular');else $('banner').hidden=true;
-    status(file.name);
+    status(file.name);maybeOfferCache(sg);
   }catch(e){console.error(e);status(T('badfile')+' ('+e.message+')')}
 }
 async function loadFile(file){projStash();await loadFileCore(file);if(S.segy&&S.segy.file===file){const had=PROJ.datasets.find(x=>x.file===file);const d=projRegister(file);if(had&&had.state){applyState(had.state);draw()}}}
@@ -3122,6 +3232,18 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     if(_tok.includes('surfsec')){S.type='il';S.k=27;S.ilK=27;await showSection(true)}
     else if(_tok.includes('surf3d')){S.show.sf=true;setView('3d');await ensure3D();draw()}
     else if(_tok.includes('surfmap')){setView('map');if(!S.slice)await loadSlice(500);draw()}}
+  if(_tok.includes('cachebuild')){const c={};
+    try{const files=new Map();const write=async(p,b)=>{files.set(p,new Uint8Array(await b.arrayBuffer()))};
+     const sg=S.segy,tr=30*sg.nXL+45;
+     const dv=new DataView(await sg.file.slice(3600+tr*sg.tsize,3600+(tr+1)*sg.tsize).arrayBuffer());
+     const tmp=new Float32Array(sg.ns);sg.decode(dv,240,tmp,0);const rawV=tmp[100];
+     const man=await buildCacheFromSegy(sg,write,()=>{},null);
+     c.files=files.size;c.manifest={nil:man.nil,nxl:man.nxl,ns:man.ns,dt:man.dt_ms,scale:+man.scale.toFixed(4),lodTiles:man.lods.map(l=>l.tiles)};
+     const sg2=await openCache(async n=>files.has(n)?new Blob([files.get(n)]):null);
+     const sec=await sg2.section('il',30);c.cacheV=+sec.data[45*sg.ns+100].toFixed(1);c.rawV=+rawV.toFixed(1);
+     c.ok=Math.abs(c.cacheV-c.rawV)<=man.scale/2+1e-3;
+    }catch(e){c.err=e.message}
+    window.BUILDCHK=c}
   if(_tok.includes('cachetest')&&(location.hostname==='localhost'||location.hostname==='127.0.0.1')){const c={};
     try{const g=async n=>{const r=await fetch('f3cache/f3/'+n);if(!r.ok)throw new Error(n+' '+r.status);return r.blob()};
      const t0=performance.now();const sg=await openCache(g);c.loadMs=Math.round(performance.now()-t0);
