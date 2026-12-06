@@ -594,8 +594,15 @@ function drawSec(){
     else{const fx=v.ox+S.sec.nx*v.sx*(+$('cmpPos').value/100);lab('1  BEFORE (raw)',Math.max(ML+6,fx-140));lab('2  AFTER: '+aname.slice(0,40),fx+6)}}
   // interpretation
   for(let n=0;n<S.items.length;n++){
-    const it=S.items[n];if(it.visible===false)continue;const here=ptsHere(it);if(!here.length)continue;
+    const it=S.items[n];if(it.visible===false)continue;
     const fault=it.kind==='fault';
+    if(fault){const sf=faultSurface(it);if(sf.ok){
+      const kIdx=(lineNumber()-(S.type==='il'?s.il0:s.xl0))/(S.type==='il'?s.ilStep:s.xlStep);
+      const segs=surfIso(sf,S.type==='il'?0:1,kIdx);
+      if(segs.length){ctx.beginPath();for(const sg of segs){const xa=S.type==='il'?sg[0][1]:sg[0][0],xb=S.type==='il'?sg[1][1]:sg[1][0];
+        ctx.moveTo(px(xa),py(rowOf(xa,sg[0][2]-fsh(xa))));ctx.lineTo(px(xb),py(rowOf(xb,sg[1][2]-fsh(xb))))}
+        ctx.lineWidth=8;ctx.strokeStyle='rgba(0,0,0,0.6)';ctx.stroke();ctx.globalAlpha=0.5;ctx.lineWidth=5;ctx.strokeStyle=it.color;ctx.stroke();ctx.globalAlpha=1}}}
+    const here=ptsHere(it);if(!here.length)continue;
     let groups;
     if(fault){groups={};for(const h of here){(groups[h.p.stick]=groups[h.p.stick]||[]).push(h)}groups=Object.values(groups)}
     else{groups=[here.slice().sort((a,b)=>a.x-b.x)]}
@@ -825,6 +832,54 @@ function faultOrder(it){ /* stick ids ordered along the main direction of the st
   const ma=cs.reduce((s,c)=>s+c[0],0)/cs.length,mb=cs.reduce((s,c)=>s+c[1],0)/cs.length;let saa=0,sbb=0,sab=0;for(const c of cs){saa+=(c[0]-ma)**2;sbb+=(c[1]-mb)**2;sab+=(c[0]-ma)*(c[1]-mb)}
   const th=0.5*Math.atan2(2*sab,saa-sbb),da=Math.cos(th),db=Math.sin(th);
   return ks.map((k,i)=>[k,(cs[i][0]-ma)*da+(cs[i][1]-mb)*db]).sort((x,y)=>x[1]-y[1]).map(x=>x[0])}
+/* triangulated DISPLAY surface from sticks: order along strike, resample each stick to N points by arc length, join neighbours, skip strips wider than surfGap lines. Cached on the item. Not a geologic model, not hole-free; the staircase stays untouched for simulation. */
+function faultSurface(it){
+  const s=S.segy;if(!s)return {ok:false};
+  const gapSet=+it.surfGap>0?+it.surfGap:0; /* 0 = auto: 2x the median stick spacing, at least 4 lines */
+  let tsum=0;for(const p of it.points)tsum+=p.t;
+  const ck=(S.rev||0)+'|'+gapSet+'|'+it.points.length+'|'+Math.round(tsum);
+  if(it._surf&&it._surf.ck===ck)return it._surf;
+  const g=faultSticksFull(it),ord=faultOrder(it),rows=[],rids=[];
+  let mx=0;for(const k of ord)if((g[k]||[]).length>=2)mx=Math.max(mx,g[k].length);
+  const N=Math.max(6,Math.min(24,2*mx)),wz=Math.max(s.nXL,s.nIL)/s.ns; /* arc-length metric: one sample ~ one trace */
+  for(const k of ord){const a=(g[k]||[]).map(p=>{const q=ptIdx(p);return {a:q.a,b:q.b,t:p.t}}).sort((x,y)=>x.t-y.t);
+    if(a.length<2)continue;
+    const L=[0];for(let i=1;i<a.length;i++)L[i]=L[i-1]+Math.hypot(a[i].a-a[i-1].a,a[i].b-a[i-1].b,(a[i].t-a[i-1].t)/s.dt*wz);
+    const row=[];for(let i=0;i<N;i++){const f=L[L.length-1]?i/(N-1)*L[L.length-1]:0;let j=1;while(j<L.length-1&&L[j]<f)j++;
+      const u=L[j]>L[j-1]?(f-L[j-1])/(L[j]-L[j-1]):0;
+      row.push({a:a[j-1].a+(a[j].a-a[j-1].a)*u,b:a[j-1].b+(a[j].b-a[j-1].b)*u,t:a[j-1].t+(a[j].t-a[j-1].t)*u})}
+    rows.push(row);rids.push(k)}
+  let gap=gapSet;
+  if(!gap){const cs=rows.map(r=>{let a=0,b=0;for(const q of r){a+=q.a;b+=q.b}return [a/r.length,b/r.length]});const ds=[];
+    for(let r=0;r+1<cs.length;r++)ds.push(Math.hypot(cs[r][0]-cs[r+1][0],cs[r][1]-cs[r+1][1]));ds.sort((x,y)=>x-y);
+    gap=Math.max(4,2*(ds.length?ds[Math.floor((ds.length-1)/2)]:0))}
+  const verts=[],vIdx=new Array(rows.length*N),tris=[];let skipped=0;
+  const vid=(r,i)=>{const q=r*N+i;if(vIdx[q]===undefined){vIdx[q]=verts.length/3;verts.push(rows[r][i].a,rows[r][i].b,rows[r][i].t)}return vIdx[q]};
+  const dd=(p,q)=>Math.hypot(p.a-q.a,p.b-q.b,(p.t-q.t)/s.dt*wz);
+  for(let r=0;r+1<rows.length;r++){
+    let md=0;for(let i=0;i<N;i++)md+=Math.hypot(rows[r][i].a-rows[r+1][i].a,rows[r][i].b-rows[r+1][i].b);md/=N;
+    if(md>gap){skipped++;continue}
+    for(let i=0;i<N-1;i++){const v00=vid(r,i),v01=vid(r,i+1),v10=vid(r+1,i),v11=vid(r+1,i+1);
+      if(dd(rows[r][i],rows[r+1][i+1])<=dd(rows[r][i+1],rows[r+1][i]))tris.push(v00,v01,v11,v00,v11,v10);
+      else tris.push(v00,v01,v10,v01,v11,v10)}}
+  const sf={ok:tris.length>0,verts:new Float32Array(verts),tris:new Uint32Array(tris),N,rows:rids.length,skipped,gap,auto:!gapSet,ck};
+  it._surf=sf;return sf}
+/* segments where the surface crosses the plane coord c (0 = inline index, 1 = crossline index, 2 = TWT ms) at value k */
+function surfIso(sf,c,k){
+  const out=[],v=sf.verts,T=sf.tris;
+  for(let i=0;i<T.length;i+=3){const I=[T[i],T[i+1],T[i+2]],d=[v[I[0]*3+c]-k,v[I[1]*3+c]-k,v[I[2]*3+c]-k],p=[];
+    for(let e=0;e<3;e++){const d0=d[e],d1=d[(e+1)%3];
+      if((d0<0&&d1>=0)||(d1<0&&d0>=0)){const w0=d0/(d0-d1),A=I[e],B=I[(e+1)%3];
+        p.push([v[A*3]+(v[B*3]-v[A*3])*w0,v[A*3+1]+(v[B*3+1]-v[A*3+1])*w0,v[A*3+2]+(v[B*3+2]-v[A*3+2])*w0])}}
+    if(p.length>=2)out.push([p[0],p[1]])}
+  return out}
+function faultObjText(it){
+  const sf=faultSurface(it);if(!sf.ok)return '';
+  const s=S.segy,o=['# seismic-viewer fault surface "'+it.name+'"','# display surface triangulated from sticks; not a geologic model, not hole-free','# xy = survey coordinates'+(s.aff&&s.aff.src?' ('+s.aff.src+')':''),'# z = TWT ms, negated so up is positive','# vertices '+(sf.verts.length/3)+', triangles '+(sf.tris.length/3)];
+  for(let i=0;i<sf.verts.length;i+=3){const xy=s.aff?aff2xy(s.aff,sf.verts[i],sf.verts[i+1]):[sf.verts[i+1],sf.verts[i]];o.push('v '+xy[0].toFixed(3)+' '+xy[1].toFixed(3)+' '+(-sf.verts[i+2]).toFixed(2))}
+  for(let i=0;i<sf.tris.length;i+=3)o.push('f '+(sf.tris[i]+1)+' '+(sf.tris[i+1]+1)+' '+(sf.tris[i+2]+1));
+  return o.join('\n')+'\n'}
+function exportFaultObj(it){const t=faultObjText(it);if(!t){alert('No surface yet: the fault needs at least 2 sticks with 2 or more points each.');return}download((it.name||'fault').replace(/[^\w.-]+/g,'_')+'.obj',t,'text/plain')}
 /* fit one fault item. Needs map geometry (3D). Depth = V*TWT/2000 only if a velocity is given. */
 function faultFit(it){
   const s=S.segy,af=s&&s.aff,V=+it.faultV||0,out={ok:false,n:it.points.length,sticks:Object.keys(faultSticksFull(it)).length};
@@ -858,7 +913,12 @@ function faultPanel(){
   const ns=document.createElement('button');ns.textContent='New stick';ns.title='Start a new stick here (otherwise a new stick starts when you change line)';ns.onclick=()=>{it.stick=(it.stick||0)+1;faultPanel()};
   const lv=document.createElement('label');lv.textContent='Velocity m/s ';const vi=document.createElement('input');vi.type='number';vi.style.width='72px';vi.value=it.faultV||'';vi.title='Constant velocity for time-to-depth of the dip (optional)';vi.onchange=()=>{it.faultV=+vi.value||0;S.rev++;draw();faultPanel();autosave()};lv.append(vi);
   const lc=document.createElement('label');lc.textContent=' Cuts horizons/volumes ';lc.title='Treat this fault as a sealed barrier: horizon grids do not interpolate across it and volumetrics split into compartments';const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!it.cut;cb.onchange=()=>{it.cut=cb.checked;S.rev++;draw();faultPanel();autosave()};lc.append(cb);
-  row.append(ns,lv,lc);box.append(row);
+  const lg=document.createElement('label');lg.textContent=' Surface gap (lines) ';lg.title='Sticks whose centres are farther apart than this many lines are not joined into the display surface';const gi=document.createElement('input');gi.type='number';gi.style.width='52px';gi.min=1;gi.value=it.surfGap||'';gi.placeholder='auto';gi.onchange=()=>{it.surfGap=+gi.value||0;S.rev++;draw();faultPanel();autosave()};lg.append(gi);
+  const bo=document.createElement('button');bo.textContent='Export surface (OBJ)';bo.title='Triangulated display surface from the sticks. xy in survey coordinates, z = TWT ms (negated). Generic OBJ, not tested in Petrel.';bo.onclick=()=>exportFaultObj(it);
+  row.append(ns,lv,lc,lg,bo);box.append(row);
+  const sfo=faultSurface(it),sid=document.createElement('div');sid.className='hint';
+  sid.textContent=sfo.ok?'Surface (display only, triangulated from the sticks): '+sfo.rows+' sticks, '+(sfo.tris.length/3)+' triangles, gap '+Math.round(sfo.gap*10)/10+' lines'+(sfo.auto?' (auto)':'')+(sfo.skipped?', '+sfo.skipped+' strip(s) skipped over wider gaps':'')+'. Sticks on non-parallel lines or curved faults can fold the strips; not a geologic model, not hole-free.':'No surface yet: needs at least 2 sticks with 2 or more points each.';
+  box.append(sid);
   const g=faultSticksFull(it),ord=faultOrder(it);
   for(const k of ord){const a=g[k],ts=a.map(p=>p.t),r=document.createElement('div');r.className='row';
     const lines=[...new Set(a.map(p=>S.segy&&!S.segy.is3d?'pos '+p.xl:(p.xl===a[0].xl&&a.every(q=>q.xl===a[0].xl)?'XL '+a[0].xl:(a.every(q=>q.il===a[0].il)?'IL '+a[0].il:'mixed'))))][0];
@@ -1091,6 +1151,7 @@ function drawMap(){
     if(it.kind==='horizon'){const rr=Math.max(1.6,3.4-it.points.length/300);for(const p of it.points){const q=ptIdx(p);marker(ctx,it.marker,mX(q.b),mY(q.a),rr,it.color,false)}}
     else{const st=faultSticks(it);
       if(st.length>1){ctx.beginPath();st.forEach((q,i)=>ctx[i?'lineTo':'moveTo'](mX(q.b),mY(q.a)));ctx.setLineDash([9,6]);ctx.lineWidth=5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=2.5;ctx.strokeStyle=it.color;ctx.stroke();ctx.setLineDash([])}
+      const sf=faultSurface(it);if(sf.ok&&S.slice){const segs=surfIso(sf,2,S.slice.tms);if(segs.length){ctx.beginPath();for(const sg of segs){ctx.moveTo(mX(sg[0][1]),mY(sg[0][0]));ctx.lineTo(mX(sg[1][1]),mY(sg[1][0]))}ctx.lineWidth=6;ctx.strokeStyle='rgba(0,0,0,0.6)';ctx.stroke();ctx.globalAlpha=0.55;ctx.lineWidth=3;ctx.strokeStyle=it.color;ctx.stroke();ctx.globalAlpha=1}}
       for(const q of st)marker(ctx,it.marker,mX(q.b),mY(q.a),5.5,it.color,true);
       if(S.sel>=0&&S.items[S.sel]===it){it._fit=faultFit(it);faultMapTrace(ctx,it,mX,mY,s)}
       if(st.length){ctx.font='bold 12px system-ui';ctx.textAlign='left';const l='F: '+it.name;ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(l,mX(st[0].b)+9,mY(st[0].a)-8);ctx.fillStyle='#fff';ctx.fillText(l,mX(st[0].b)+9,mY(st[0].a)-8)}}}
@@ -1120,8 +1181,9 @@ function drawMap(){
     ctx.fillText(cb.top,bx+bw+4,by+9);if(cb.mid!=='')ctx.fillText(cb.mid,bx+bw+4,by+bh/2+4);ctx.fillText(cb.bot,bx+bw+4,by+bh);
     ctx.fillStyle='#9aa7b4';ctx.fillText(cb.note,bx-2,by-3)}
   // legend of items
-  let ly=H-12-S.items.length*16;ctx.textAlign='left';ctx.font='11px system-ui';
-  for(const it of S.items){if(it.visible===false)continue;marker(ctx,it.marker,ML+14,ly,4,it.color,false);ctx.fillStyle='#e8edf2';ctx.fillText((it.kind==='fault'?'fault (dashed) ':'horizon ')+it.name,ML+26,ly+4);ly+=16}
+  let ly=H-12-S.items.length*16-16*S.items.filter(i=>i.kind==='fault'&&i.visible!==false&&S.slice&&i._surf&&i._surf.ok).length;ctx.textAlign='left';ctx.font='11px system-ui';
+  for(const it of S.items){if(it.visible===false)continue;marker(ctx,it.marker,ML+14,ly,4,it.color,false);ctx.fillStyle='#e8edf2';ctx.fillText((it.kind==='fault'?'fault (dashed) ':'horizon ')+it.name,ML+26,ly+4);ly+=16;
+    if(it.kind==='fault'&&S.slice&&it._surf&&it._surf.ok){ctx.globalAlpha=0.55;ctx.strokeStyle=it.color;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(ML+6,ly-4);ctx.lineTo(ML+22,ly-4);ctx.stroke();ctx.globalAlpha=1;ctx.fillStyle='#e8edf2';ctx.fillText('fault surface at slice (solid) '+it.name,ML+26,ly+4);ly+=16}}
   if(S.mouse){const h2=mapHover();if(h2)status(h2)}
 }
 function mapHover(){
@@ -1231,20 +1293,24 @@ function draw3D(){
       tris.push({fill:col,d:[v[0],v[1],v[2]],z:(v[0][2]+v[1][2]+v[2][2])/3});
       tris.push({fill:col,d:[v[0],v[2],v[3]],z:(v[0][2]+v[2][2]+v[3][2])/3})}}
   if(S.show.sf)for(const it of S.items){if(it.kind!=='fault'||it.visible===false)continue;
-    const g={};for(const p of it.points)(g[p.stick]=g[p.stick]||[]).push(p);
-    const ks=Object.keys(g).filter(k=>g[k].length>=2).sort((a,b)=>a-b);if(ks.length<2)continue;
-    const N=10;const rs=ks.map(k=>{const a=g[k].map(p=>({...ptIdx(p),t:p.t})).sort((x,y)=>x.t-y.t);const out=[];
-      for(let i=0;i<N;i++){const f=i/(N-1)*(a.length-1),i0=Math.floor(f),i1=Math.min(a.length-1,i0+1),u=f-i0;
-        const q=(k2)=>a[i0][k2]*(1-u)+a[i1][k2]*u;out.push(P(U(fxI(q('b'))),V(fyI(q('a'))),Z(ftI(q('t')/s.dt))))}return out});
-    const rgb=hex(it.color);
-    for(let c=0;c<rs.length-1;c++)for(let i=0;i<N-1;i++){const v=[rs[c][i],rs[c+1][i],rs[c+1][i+1],rs[c][i+1]];const k=(i+c)%2?0.8:1;
+    const sf=faultSurface(it);if(!sf.ok)continue;
+    const rgb=hex(it.color),sv=sf.verts,sT=sf.tris;
+    const Pv=(id)=>P(U(fxI(sv[id*3+1])),V(fyI(sv[id*3])),Z(ftI(sv[id*3+2]/s.dt)));
+    for(let i=0;i<sT.length;i+=3){const d=[Pv(sT[i]),Pv(sT[i+1]),Pv(sT[i+2])];const k=(i/3)%2?0.8:1;
       const col='rgba('+(rgb[0]*k|0)+','+(rgb[1]*k|0)+','+(rgb[2]*k|0)+',0.6)';
-      tris.push({fill:col,d:[v[0],v[1],v[2]],z:(v[0][2]+v[1][2]+v[2][2])/3});tris.push({fill:col,d:[v[0],v[2],v[3]],z:(v[0][2]+v[2][2]+v[3][2])/3})}
+      tris.push({fill:col,d,z:(d[0][2]+d[1][2]+d[2][2])/3,wire:true})}
     surfF=(typeof surfF==='undefined'?0:surfF)+1}
   tris.sort((a,b)=>b.z-a.z);
   for(const t of tris){
     if(t.img)drawTexTri(t.img,t.s[0],t.s[1],t.s[2],t.d[0],t.d[1],t.d[2]);
-    else{ctx.beginPath();ctx.moveTo(t.d[0][0],t.d[0][1]);ctx.lineTo(t.d[1][0],t.d[1][1]);ctx.lineTo(t.d[2][0],t.d[2][1]);ctx.closePath();ctx.fillStyle=t.fill;ctx.fill();ctx.strokeStyle=t.fill;ctx.lineWidth=0.8;ctx.stroke()}}
+    else{ctx.beginPath();ctx.moveTo(t.d[0][0],t.d[0][1]);ctx.lineTo(t.d[1][0],t.d[1][1]);ctx.lineTo(t.d[2][0],t.d[2][1]);ctx.closePath();ctx.fillStyle=t.fill;ctx.fill();ctx.strokeStyle=t.fill;ctx.lineWidth=0.8;ctx.stroke();if(t.wire){ctx.strokeStyle='rgba(8,10,14,0.5)';ctx.lineWidth=0.7;ctx.stroke()}}}
+  // fault surface contours at 3 constant TWT levels: shape cue that is not colour
+  ctx.setLineDash([4,4]);ctx.lineWidth=1;ctx.strokeStyle='rgba(8,10,14,0.85)';
+  for(const it of S.items){if(it.kind!=='fault'||it.visible===false)continue;const sf=it._surf;if(!sf||!sf.ok)continue;
+    let t0=1e18,t1=-1e18;for(let i=0;i<sf.verts.length;i+=3){t0=Math.min(t0,sf.verts[i+2]);t1=Math.max(t1,sf.verts[i+2])}
+    for(let q=1;q<=3;q++){const segs=surfIso(sf,2,t0+(t1-t0)*q/4);ctx.beginPath();
+      for(const sg of segs){const A=P(U(fxI(sg[0][1])),V(fyI(sg[0][0])),Z(ftI(sg[0][2]/s.dt))),B=P(U(fxI(sg[1][1])),V(fyI(sg[1][0])),Z(ftI(sg[1][2]/s.dt)));ctx.moveTo(A[0],A[1]);ctx.lineTo(B[0],B[1])}ctx.stroke()}}
+  ctx.setLineDash([]);
   // cube frame
   const corners=[];for(const a of [0,1])for(const b of [0,1])for(const c of [0,1])corners.push(P(U(a),V(b),Z(c)));
   ctx.strokeStyle='rgba(200,210,220,0.55)';ctx.lineWidth=1;ctx.beginPath();
@@ -2726,6 +2792,21 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     S.sel=S.items.indexOf(ft);renderItems();c.panel=$('faultPanel').innerText.slice(0,300);
     c.noV=(()=>{ft.faultV=0;const r=faultFit(ft);const t=faultText(r,ft);ft.faultV=2000;return t.slice(0,160)})();
     window.FLTCHK=c;if(_tok.includes('flt3d')){setView('3d');await ensure3D();draw()}else if(_tok.includes('fltmap')){setView('map');S.bg='hor';draw()}}
+  if(_tok.includes('surftest')){const c={};await ensureAff();
+    addItem('fault');const ft=S.items[S.sel];ft.faultV=2000;
+    let stick=0;for(const i of [12,22,32,42,52]){stick++;const j=Math.round((38-0.35*i)/0.55);for(let z=300;z<=700;z+=50)ft.points.push({il:100+i,xl:300+j,t:z,stick})}
+    const sf=faultSurface(ft);c.sf={ok:sf.ok,rows:sf.rows,tris:sf.tris.length/3,skipped:sf.skipped,N:sf.N};
+    let md=0;for(let i=0;i<sf.verts.length;i+=3)md=Math.max(md,Math.abs(0.55*sf.verts[i+1]+0.35*sf.verts[i]-38));c.maxPlaneDev=+md.toFixed(3);
+    const iso=surfIso(sf,0,27);c.iso27={segs:iso.length};
+    if(iso.length){let t0=1e9,t1=-1e9,bd=0;for(const sg of iso){t0=Math.min(t0,sg[0][2],sg[1][2]);t1=Math.max(t1,sg[0][2],sg[1][2]);for(const p of sg)bd=Math.max(bd,Math.abs(0.55*p[1]+0.35*p[0]-38))}c.iso27.t=[Math.round(t0),Math.round(t1)];c.iso27.maxPlaneDev=+bd.toFixed(3)}
+    ft.surfGap=5;S.rev++;const sf2=faultSurface(ft);c.gap5={ok:sf2.ok,skipped:sf2.skipped};
+    ft.surfGap=12;S.rev++;const sf3=faultSurface(ft);c.gap12={ok:sf3.ok,tris:sf3.tris.length/3};
+    const txt=faultObjText(ft);c.obj={v:(txt.match(/^v /gm)||[]).length,f:(txt.match(/^f /gm)||[]).length,expV:sf3.verts.length/3,expF:sf3.tris.length/3};
+    S.sel=S.items.indexOf(ft);renderItems();faultPanel();c.panelHasSurface=/Surface/.test($('faultPanel').innerText);
+    window.SURFCHK=c;
+    if(_tok.includes('surfsec')){S.type='il';S.k=27;S.ilK=27;await showSection(true)}
+    else if(_tok.includes('surf3d')){S.show.sf=true;setView('3d');await ensure3D();draw()}
+    else if(_tok.includes('surfmap')){setView('map');if(!S.slice)await loadSlice(500);draw()}}
   if(_tok.includes('voltest')){const c={};await ensureAff();
     const mkH=(name,tms)=>{addItem('horizon');const it=S.items[S.sel];it.name=name;for(let a=0;a<=59;a+=10)for(let b=0;b<=89;b+=10)it.points.push({il:100+a,xl:300+b,t:tms,stick:0});return it};
     const ha=mkH('VTop',400),hb=mkH('VBase',600);
