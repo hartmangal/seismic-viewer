@@ -1297,6 +1297,68 @@ function grgtWarm(dip,cf,nx,ns){
    else{const a=tn[k],b=tn[k+1],f=b>a?(t-a)/(b-a):0;val=p[o+k]*(1-f)+p[o+k+1]*f}
    p[o2+t]=val}}
  return p}
+/* Event-following anchors: every strong peak/trough is tracked across the section (seeds every 48 traces,
+   centre first); a new event gets its value by interpolating between events already tracked on the seed trace,
+   so values stay consistent. The RGT is then pinned ON those events (value = event value) and the dip-integrated
+   field fills the gaps. Returns {paths:[{arr,v}], levels:[sorted unique values]} */
+function grgtEvents(data,nx,ns,F0,opt){
+ opt=opt||{};const step=opt.seedStep||48,jump=opt.jump||2,minCorr=opt.minCorr||0.55;
+ const cov=new Int32Array(nx*ns).fill(-1),paths=[];
+ const rms=new Float32Array(nx);for(let x=0;x<nx;x++){let e=0;for(let t=0;t<ns;t++){const a=data[x*ns+t];e+=a*a}rms[x]=Math.sqrt(e/ns)}
+ const seeds=[];const mid=nx>>1;seeds.push(mid);for(let d=step;d<nx;d+=step){if(mid+d<nx)seeds.push(mid+d);if(mid-d>=0)seeds.push(mid-d)}
+ for(const xs of seeds){
+  /* extrema on the seed trace, strongest first so strong events get tracked first */
+  const ex=[];const thr=(opt.thr||0.9)*rms[xs];
+  for(let t=8;t<ns-8;t++){const a=data[xs*ns+t-1],b=data[xs*ns+t],c=data[xs*ns+t+1];
+   if(Math.abs(b)>thr&&((b>a&&b>=c)||(b<a&&b<=c)))ex.push(t)}
+  ex.sort((p,q)=>Math.abs(data[xs*ns+q])-Math.abs(data[xs*ns+p]));
+  for(const t of ex){
+   let hit=false;for(let k=-1;k<=1;k++){if(cov[xs*ns+t+k]>=0){hit=true;break}}
+   if(hit)continue;
+   const pol=data[xs*ns+t]>=0?1:-1;
+   const arr=trackLine(data,nx,ns,xs,t,pol,jump,jump,0,minCorr);
+   if(isNaN(arr[xs]))continue;
+   /* stop where the path runs into an already tracked event, walking away from the seed */
+   const id=paths.length;
+   for(const dir of [1,-1]){let dead=false;for(let x=xs+dir;x>=0&&x<nx;x+=dir){
+     if(dead||isNaN(arr[x])){dead=true;arr[x]=NaN;continue}
+     const tr=Math.round(arr[x]);let col=false;for(let k=-1;k<=1;k++){if(tr+k>=0&&tr+k<ns&&cov[x*ns+tr+k]>=0){col=true;break}}
+     if(col){dead=true;arr[x]=NaN}}}
+   let n=0;for(let x=0;x<nx;x++)if(!isNaN(arr[x]))n++;
+   if(n<24)continue;
+   /* value from tracked neighbours on the seed trace */
+   let below=null,above=null;
+   for(const q of paths){const tq=q.arr[xs];if(isNaN(tq))continue;
+    if(tq<arr[xs]&&(!above||tq>above.t))above={t:tq,v:q.v};
+    if(tq>arr[xs]&&(!below||tq<below.t))below={t:tq,v:q.v}}
+   let v;
+   if(above&&below)v=above.v+(arr[xs]-above.t)/(below.t-above.t)*(below.v-above.v);
+   else if(above)v=above.v+(arr[xs]-above.t);
+   else if(below)v=below.v+(arr[xs]-below.t);
+   else v=arr[xs];
+   paths.push({arr,v});
+   for(let x=0;x<nx;x++){if(isNaN(arr[x]))continue;const tr=Math.round(arr[x]);for(let k=-1;k<=1;k++){if(tr+k>=0&&tr+k<ns)cov[x*ns+tr+k]=id}}}}
+ const levels=[...new Set(paths.map(p=>+p.v.toFixed(3)))].sort((a,b)=>a-b);
+ return {paths,levels}}
+/* RGT start field: dip-integrated field F0 plus, trace by trace, the piecewise-linear interpolation of the
+   offsets (event value minus F0) at the tracked events, so the start is exactly right on every event */
+function grgtPin(F0,ev,nx,ns,av,af){
+ const out=new Float32Array(F0);
+ for(let x=0;x<nx;x++){
+  const pts=[];
+  for(const p of ev.paths){const t=p.arr[x];if(isNaN(t))continue;const tr=Math.round(t);if(tr<0||tr>=ns)continue;
+   const v=p.v+(tr-t);pts.push([tr,v-F0[x*ns+tr],v])}
+  pts.sort((a,b)=>a[0]-b[0]);
+  for(const q of pts){av[x*ns+q[0]]=q[2];af[x*ns+q[0]]=1}
+  if(!pts.length)continue;
+  let k=0;for(let t=0;t<ns;t++){
+   while(k<pts.length-1&&pts[k+1][0]<=t)k++;
+   let off;
+   if(t<=pts[0][0])off=pts[0][1];
+   else if(t>=pts[pts.length-1][0])off=pts[pts.length-1][1];
+   else{const a=pts[k],b=pts[k+1];off=b[0]>a[0]?a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0]):a[1]}
+   out[x*ns+t]=F0[x*ns+t]+off}}
+ return out}
 function grgtMono(rgt,nx,ns){ /* per-trace cumulative max along samples */
  for(let x=0;x<nx;x++){let m=rgt[x*ns];for(let y=1;y<ns;y++){const k=x*ns+y;
   if(rgt[k]<m)rgt[k]=m;else m=rgt[k]}}
@@ -1346,10 +1408,15 @@ function grgtCompute(data,nx,ns,picks,opt){ /* picks:[{x,t,value}]; returns {rgt
  if(picks&&picks.length){for(const p2 of picks){const i=Math.round(p2.x),j=Math.round(p2.t);
    if(i>=0&&i<nx&&j>=0&&j<ns){av[i*ns+j]=p2.value;af[i*ns+j]=1}}}
  else{amUse=0.5;for(let j=0;j<ns;j++){av[j]=j;af[j]=1}} /* weak first-trace anchor sets the scale */
- let rgt;const xi=(opt.warm===false||(picks&&picks.length))?null:grgtWarm(dip,cf,nx,ns);
+ let rgt;let xi=(opt.warm===false||(picks&&picks.length))?null:grgtWarm(dip,cf,nx,ns);
+ GRGT.events=null;
+ if(xi&&opt.events!==false&&!(picks&&picks.length)){
+  try{const ev=grgtEvents(data,nx,ns,xi,opt);
+   if(ev.paths.length>=2){av.fill(0);af.fill(0);xi=grgtPin(xi,ev,nx,ns,av,af);amUse=opt.anchorW||8;GRGT.events=ev}}
+  catch(e){GRGT.lastErr=e}}
  try{rgt=grgtSolveGpu(dip,cf,{v:av,f:af},nx,ns,lam,amUse,iters,tol,xi)}
  catch(e){GRGT.lastErr=e;rgt=grgtSolveCpu(dip,cf,{v:av,f:af},nx,ns,lam,amUse,iters,tol,xi)}
- return {rgt:grgtMono(rgt,nx,ns),engine:GRGT.lastEngine,iters:GRGT.lastIter,res:GRGT.lastRes}}
+ return {rgt:grgtMono(rgt,nx,ns),engine:GRGT.lastEngine,iters:GRGT.lastIter,res:GRGT.lastRes,events:GRGT.events}}
 function _gaFir(sec,nx,ns,rows,mode,M){const gl=GATTR.kit.gl,kit=GATTR.kit;
  const w=rows[0].length,kd=new Float32Array(w*rows.length*4);
  for(let r=0;r<rows.length;r++)for(let i=0;i<w;i++)kd[(r*w+i)*4]=rows[r][i];
@@ -2695,7 +2762,7 @@ $('bRgt').onclick=async()=>{
   const t0=performance.now();
   const R=grgtCompute(S.sec.data,nx,ns,null,{});
   RGTS.rgt=R.rgt;RGTS.nx=nx;RGTS.ns=ns;RGTS.key=rgtKey();RGTS.on=true;
-  RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;
+  RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;RGTS.ev=R.events||null;
   draw();status('RGT ready ('+R.engine.toUpperCase()+', '+R.iters+' iters, '+Math.round(performance.now()-t0)+' ms, residual '+R.res.toExponential(1)+'). Contours on. Click RGT again to hide.')}
  catch(e){status('RGT failed: '+(e&&e.message||e))}};
 $('bWhl').onclick=async()=>{
@@ -2733,14 +2800,17 @@ $('bMlRun').onclick=async()=>{
 $('bMlCancel').onclick=()=>{if(MLF.tok)MLF.tok.cancel=true};
 const RGTS={rgt:null,nx:0,ns:0,on:false,key:'',engine:'',iters:0,res:0,levels:8,spacing:4,sc:null};
 function rgtKey(){return S.type+':'+S.k+':'+S.sec.nx+':'+S.segy.ns}
-function rgtSegs(F,nx,ns,sp){ /* marching squares once per RGT field; segments kept in data coordinates (x trace, y sample) per level */
+function rgtSegs(F,nx,ns,sp,levels){ /* marching squares once per RGT field; segments kept in data coordinates (x trace, y sample) per level */
  let lo=Infinity,hi=-Infinity;for(let i=0;i<F.length;i++){const v=F[i];if(v<lo)lo=v;if(v>hi)hi=v}
  const lv=new Map();
  const add=(k,a,b)=>{let o=lv.get(k);if(!o){o=[];lv.set(k,o)}o.push(a[0],a[1],b[0],b[1])};
  for(let x=0;x<nx-1;x++)for(let y=0;y<ns-1;y++){
   const v00=F[x*ns+y],v10=F[(x+1)*ns+y],v01=F[x*ns+y+1],v11=F[(x+1)*ns+y+1];
   const mn=Math.min(v00,v10,v01,v11),mx=Math.max(v00,v10,v01,v11);
-  for(let k=Math.floor(mn/sp)+1;k*sp<=mx;k++){const L=k*sp;
+  let kLo,kHi,Lof;
+  if(levels){let a=0,b=levels.length;while(a<b){const m=(a+b)>>1;if(levels[m]<=mn)a=m+1;else b=m}kLo=a;kHi=a-1;while(kHi+1<levels.length&&levels[kHi+1]<=mx)kHi++;Lof=k=>levels[k]}
+  else{kLo=Math.floor(mn/sp)+1;kHi=Math.floor(mx/sp);Lof=k=>k*sp}
+  for(let k=kLo;k<=kHi;k++){const L=Lof(k);
    const pts=[];
    const XE=(a,b2,xa,ya,xb,yb)=>{const f=(L-a)/(b2-a);pts.push([xa+(xb-xa)*f,ya+(yb-ya)*f])};
    if((v00<L)!==(v10<L))XE(v00,v10,x,y,x+1,y);
@@ -2756,12 +2826,13 @@ function drawRGTSec(ctx){
  const nx=S.sec.nx,ns=S.segy.ns;
  if(RGTS.nx!==nx||RGTS.ns!==ns||RGTS.key!==rgtKey())return;   // overlay belongs to another section
  const F=RGTS.rgt,dt=S.segy.dt,sp=RGTS.spacing||4,MAJ=5;
- if(!RGTS.sc||RGTS.sc.F!==F||RGTS.sc.sp!==sp){RGTS.sc=rgtSegs(F,nx,ns,sp);RGTS.sc.F=F}
+ const evL=RGTS.ev&&RGTS.ev.levels&&RGTS.ev.levels.length>1?RGTS.ev.levels:null;
+ if(!RGTS.sc||RGTS.sc.F!==F||RGTS.sc.sp!==sp||RGTS.sc.evl!==evL){RGTS.sc=rgtSegs(F,nx,ns,sp,evL);RGTS.sc.F=F;RGTS.sc.evl=evL}
  const sc=RGTS.sc;let nLev=0;
  ctx.save();
  const X0=px(0),X1=px(nx-1);
  for(const [k,arr] of sc.lv){
-  const major=(k%MAJ===0);nLev++;
+  const major=(k%MAJ===0);nLev++;const Lv=evL?evL[k]:k*sp;
   ctx.beginPath();let labAt=null;
   for(let i=0;i<arr.length;i+=4){
    const xa=arr[i],ya=arr[i+1],xb=arr[i+2],yb=arr[i+3];
@@ -2770,11 +2841,11 @@ function drawRGTSec(ctx){
    if(major&&!labAt&&xa>nx*0.4&&xa<nx*0.6)labAt=[(xa+xb)/2,(ya+yb)/2]}
   if(major){ctx.setLineDash([7,5]);ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=1.4;ctx.strokeStyle='#fff';ctx.stroke()}
   else{ctx.setLineDash([]);ctx.lineWidth=2.2;ctx.strokeStyle='rgba(0,0,0,0.8)';ctx.stroke();ctx.lineWidth=0.9;ctx.strokeStyle='#fff';ctx.stroke()}
-  if(major&&labAt){const t='RGT '+(k*sp).toFixed(0);const X=px(labAt[0]),Y=py(rowOf(labAt[0],labAt[1]*dt));
+  if(major&&labAt){const t='RGT '+Lv.toFixed(0);const X=px(labAt[0]),Y=py(rowOf(labAt[0],labAt[1]*dt));
    ctx.setLineDash([]);ctx.font='bold 10px system-ui';ctx.textAlign='center';
    ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(t,X,Y-4);ctx.fillStyle='#fff';ctx.fillText(t,X,Y-4)}}
  ctx.setLineDash([]);ctx.font='bold 11px system-ui';ctx.textAlign='right';
- const t='RGT contours: a line every '+sp+' RGT units (dashed + labelled every '+(sp*MAJ)+'), '+RGTS.engine+', '+RGTS.iters+' iters, res '+RGTS.res.toExponential(1);
+ const t=(evL?'RGT: one line per tracked event ('+evL.length+' events, dashed + labelled every '+MAJ+'th), ':'RGT contours: a line every '+sp+' RGT units (dashed + labelled every '+(sp*MAJ)+'), ')+RGTS.engine+', '+RGTS.iters+' iters, res '+RGTS.res.toExponential(1);
  const tx=cv.width-8;ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(t,tx,32);ctx.fillStyle='#fff';ctx.fillText(t,tx,32);
  ctx.restore()}
 const WHL={on:false,img:null,flat:null,gap:null,nx:0,ns:0,key:'',engine:'',gapCells:0};
@@ -4293,7 +4364,7 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
    }catch(e){c.err=e.message}
    window.RGT=c;
    if(!c.err){const nx=S.sec.nx,ns=S.segy.ns;const R=grgtCompute(S.sec.data,nx,ns,null,{});
-    RGTS.rgt=R.rgt;RGTS.nx=nx;RGTS.ns=ns;RGTS.key=rgtKey();RGTS.on=true;RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;draw()}}
+    RGTS.rgt=R.rgt;RGTS.nx=nx;RGTS.ns=ns;RGTS.key=rgtKey();RGTS.on=true;RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;RGTS.ev=R.events||null;draw()}}
   if(_tok.includes('wheeler')){const c={};
    try{
     for(let w=0;w<100&&!(window.SVML&&SVML.glKit);w++)await new Promise(r=>setTimeout(r,50));
