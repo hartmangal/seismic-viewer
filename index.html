@@ -2071,7 +2071,7 @@ $('bMlRun').onclick=async()=>{
  status('ML running on the current section ('+nx+' traces)\u2026');
  try{const p=await SVML.runSection(MLF.model,S.sec.data,nx,ns,f=>status('ML running\u2026 '+(f*100).toFixed(0)+'%'),MLF.tok);
   MLF.prob=p;MLF.nx=nx;MLF.ns=ns;MLF.on=true;draw();mlRender();
-  status('ML fault probability ready. Adjust the threshold in the ML panel.')}
+  status('ML fault probability ready ('+(SVML.lastEngine==='gpu'?'GPU':'CPU')+' engine). Adjust the threshold in the ML panel.')}
  catch(e){status(e.message==='cancel'?'ML run cancelled.':'ML run failed: '+e.message)}
  MLF.tok=null;$('bMlCancel').disabled=true;$('bMlRun').disabled=false};
 $('bMlCancel').onclick=()=>{if(MLF.tok)MLF.tok.cancel=true};
@@ -3501,6 +3501,35 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     await mlForget(MLF.info.sha);const db2=await mlIdb();
     c.afterForget=await new Promise(res=>{const tx=db2.transaction('models','readonly');const q=tx.objectStore('models').getAll();q.onsuccess=()=>res(q.result.length)});
     window.MLCHK=c;if(_tok.includes('mlsec'))draw()}}
+  if(_tok.includes('mlgpu')){const c={};
+   try{
+    if(!window.SVML)throw new Error('ml.js not loaded');
+    c.gpu=SVML.gpuInfo();if(!c.gpu.ok)throw new Error('no GPU backend: '+(c.gpu.reason||'?'));
+    const nx=S.sec.nx,ns=S.segy.ns;
+    const b64enc=a=>{const u=new Uint8Array(a.buffer.slice(0));let s2='';for(let i=0;i<u.length;i++)s2+=String.fromCharCode(u[i]);return btoa(s2)};
+    const rng=sd=>()=> (sd=(sd*1664525+1013904223)>>>0, sd/4294967296-0.5);
+    const mkConv=(r,ci,co,k)=>({op:'conv2d',kh:k,kw:k,cin:ci,cout:co,w:b64enc(Float32Array.from({length:co*ci*k*k},()=>r())),b:b64enc(Float32Array.from({length:co},()=>r()*0.2))});
+    const cmp=async M=>{const m=SVML.parse(typeof M==='string'?M:JSON.stringify(M));
+      SVML.gpuOff=true;let t0=performance.now();const pc=await SVML.runSection(m,S.sec.data,nx,ns,null,null);const tC=performance.now()-t0;const engC=SVML.lastEngine;
+      SVML.gpuOff=false;t0=performance.now();const pg=await SVML.runSection(m,S.sec.data,nx,ns,null,null);const tG=performance.now()-t0;
+      let mx=0,me=0,nan=0;for(let i=0;i<pg.length;i++){if(isNaN(pg[i]))nan++;const d=Math.abs(pg[i]-pc[i]);if(d>mx)mx=d;me+=d}
+      return {pc,pg,engineCpu:engC,engineGpu:SVML.lastEngine,maxDiff:+mx.toExponential(2),meanDiff:+(me/pg.length).toExponential(2),nan,cpuMs:Math.round(tC),gpuMs:Math.round(tG)}};
+    /* A: bundled demo model (conv3x3 2->8 relu, conv1x1 8->1 sigmoid) */
+    const txt=await (await fetch('models/fault_demo_tiny.svml1.json',{cache:'no-store'})).text();
+    const A=await cmp(txt);c.A={engineCpu:A.engineCpu,engineGpu:A.engineGpu,maxDiff:A.maxDiff,meanDiff:A.meanDiff,nan:A.nan,cpuMs:A.cpuMs,gpuMs:A.gpuMs};
+    /* B: deeper generated net: conv3x3 2->6 leaky, maxpool2, conv3x3 6->6 relu, upsample2, conv1x1 6->1 tanh */
+    const r=rng(42);
+    const mB={format:'svml1',kind:'fault-seg-2d',name:'gpu-test-deep',patch:[32,32],input:'amp+mismatch4',norm:'rms',
+     layers:[mkConv(r,2,6,3),{op:'leaky'},{op:'maxpool',k:2},mkConv(r,6,6,3),{op:'relu'},{op:'upsample',k:2},mkConv(r,6,1,1),{op:'tanh'}]};
+    const B=await cmp(mB);c.B={engineCpu:B.engineCpu,engineGpu:B.engineGpu,maxDiff:B.maxDiff,meanDiff:B.meanDiff,nan:B.nan,cpuMs:B.cpuMs,gpuMs:B.gpuMs};
+    /* C: error-triggered fallback: patch 9000 wide -> atlas exceeds max texture -> GPU throws -> CPU runs */
+    const r2=rng(7);
+    const mC={format:'svml1',kind:'fault-seg-2d',name:'gpu-test-fallback',patch:[9000,32],input:'amp+mismatch4',norm:'rms',layers:[mkConv(r2,2,1,1),{op:'sigmoid'}]};
+    const f=await SVML.runSection(SVML.parse(JSON.stringify(mC)),S.sec.data,nx,ns,null,null);
+    c.C={engine:SVML.lastEngine,gpuError:String(SVML.lastGpuError&&SVML.lastGpuError.message).slice(0,60),nan:f.filter(v=>isNaN(v)).length,min:+Math.min(...f).toFixed(3),max:+Math.max(...f).toFixed(3)};
+    await mlUse(txt,'gpu test');MLF.prob=A.pg;MLF.nx=nx;MLF.ns=ns;MLF.on=true;MLF.thr=0.55;draw();
+   }catch(e){c.err=e.message}
+   window.MLGPU=c}
   if(_tok.includes('mztest')){const c={};await ensureAff();
     addItem('horizon');const it=S.items[S.sel];it.name='MZ1';
     const s=S.segy,il=s.il0,xl=s.xl0;
