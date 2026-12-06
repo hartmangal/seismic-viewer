@@ -54,6 +54,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   <h1 id="t_title">Seismic Viewer MVP</h1>
   <button id="bOpen"></button>
   <button id="bCache" title="Open a folder with an svcache1 cache (manifest.json plus tiles), for very large cubes like F3. Everything stays on your computer.">Open cache folder…</button>
+  <button id="bDataFolder" title="Pick the folder your SEG-Y files live in. The app then sees new SEG-Y files and cache folders there by itself, opens a matching cache silently, and builds caches next to your data. One pick, remembered on this computer.">Open data folder…</button>
   <button id="bCacheBuild" title="Build an svcache1 cache folder from the loaded SEG-Y (for very large cubes). Everything stays on your computer.">Build cache…</button>
   <button id="bSec" title="Security and privacy: what this page loads, stores and sends, plus a pinned offline copy">Security</button>
   <button id="bMl" title="ML faults: run a local, user-supplied model on the current section. Opt-in, nothing is uploaded">ML</button>
@@ -481,6 +482,55 @@ $('cacheDir').onchange=async e=>{
       await attachCache(sg);const d=PROJ.datasets.find(x=>x.id===rl.id);if(d){PROJ.active=d.id;if(rl.state){applyState(rl.state);draw()}projRender()}}
     else await attachCache(sg)}
   catch(err){console.error(err);RELINK=null;status('Cache open failed: '+err.message)}};
+/* ===== data folder: one pick; auto-detect SEG-Y files and their caches, silent afterwards ===== */
+const DATAFOLDER={dir:null,scan:null};
+async function idbPut(rec){const db=await mlIdb();return new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').put(rec);tx.oncomplete=res;tx.onerror=()=>rej(tx.error)})}
+async function idbGet(id){try{const db=await mlIdb();return await new Promise((res,rej)=>{const q=db.transaction('models','readonly').objectStore('models').get(id);q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})}catch(e){return null}}
+async function dirUsable(dir){if(!dir)return false;try{let p=await dir.queryPermission({mode:'readwrite'});if(p!=='granted')p=await dir.requestPermission({mode:'readwrite'});return p==='granted'}catch(e){return false}}
+async function scanDataFolder(dir){
+  const files=[],caches=[];
+  for await(const e of dir.values()){
+    if(e.kind==='file'&&/\.(sgy|segy)$/i.test(e.name))files.push(e);
+    else if(e.kind==='directory'){try{const mh=await e.getFileHandle('manifest.json');const man=JSON.parse(await (await mh.getFile()).text());
+      if(man.format==='svcache1')caches.push({dir:e,dirName:e.name,man})}catch(_){}}}
+  files.sort((a,b)=>a.name.localeCompare(b.name));
+  return {files,caches}}
+function cacheForSegy(scan,segName){
+  if(!scan)return null;const base=segName.replace(/\.(sgy|segy)$/i,'');
+  return scan.caches.find(c=>c.dirName===base+'_cache')
+      || scan.caches.find(c=>c.man.provenance&&c.man.provenance.includes('from '+segName))
+      || scan.caches.find(c=>c.man.name===base+' (cache built in Seismic Viewer)')||null}
+async function dirGetter(dir){return async n=>{let h=dir;const parts=n.split('/');
+  for(let i=0;i<parts.length-1;i++)h=await h.getDirectoryHandle(parts[i]);
+  try{return await (await h.getFileHandle(parts[parts.length-1])).getFile()}catch(e){return null}}}
+async function openSegyFromFolder(fileHandle,scan){
+  const f=await fileHandle.getFile();
+  const hit=cacheForSegy(scan,f.name);
+  if(hit){status('Cache found for '+f.name+' ('+hit.dirName+'). Opening the cache; the SEG-Y stays untouched.');
+    projStash();const sg=await openCache(await dirGetter(hit.dir));await attachCache(sg);return}
+  await loadFile(f)}
+async function pickDataFolder(){
+  if(!window.showDirectoryPicker)throw new Error('This browser cannot pick folders (no File System Access API). Use Chrome or Edge.');
+  const dir=await showDirectoryPicker({mode:'readwrite',startIn:'documents'});
+  try{await idbPut({id:'data-folder-handle',name:'data folder',handle:dir,saved:new Date().toISOString()})}catch(e){}
+  DATAFOLDER.dir=dir;DATAFOLDER.scan=await scanDataFolder(dir);return DATAFOLDER.scan}
+async function rememberedDataFolder(){
+  if(DATAFOLDER.dir)return DATAFOLDER;
+  const rec=await idbGet('data-folder-handle');
+  if(rec&&rec.handle&&await dirUsable(rec.handle)){DATAFOLDER.dir=rec.handle;try{DATAFOLDER.scan=await scanDataFolder(rec.handle)}catch(e){DATAFOLDER.scan=null}}
+  return DATAFOLDER}
+$('bDataFolder').onclick=async()=>{
+  try{const scan=await pickDataFolder();
+    const nC=scan.caches.length;
+    if(!scan.files.length){status('No SEG-Y files in that folder. Pick the folder your data lives in.');return}
+    const list=scan.files.slice(0,8).map(f=>f.name+(cacheForSegy(scan,f.name)?'  [cache: opens silently]':'')).join('\n');
+    status('Data folder linked: '+scan.files.length+' SEG-Y file(s), '+nC+' cache folder(s).');
+    /* simple chooser: open the first file if exactly one, else ask via a small prompt list */
+    if(scan.files.length===1){await openSegyFromFolder(scan.files[0],scan)}
+    else{const pick=prompt('Which SEG-Y? (number)\n'+scan.files.map((f,i)=>(i+1)+'. '+f.name).join('\n'),'1');
+      const i=Math.max(1,Math.min(scan.files.length,parseInt(pick||'0',10)||0))-1;
+      if(pick!=null)await openSegyFromFolder(scan.files[i],scan)}}
+  catch(e){status(e.message)}};
 /* ===== cache builder: SEG-Y (loaded) -> svcache1 folder, fully local ===== */
 function cbMaxAbsInto(src,sni,snx,snz,dst){ /* max-abs 2x decimate, edge-safe */
   const dni=Math.ceil(sni/2),dnx=Math.ceil(snx/2),dnz=Math.ceil(snz/2);
@@ -543,9 +593,24 @@ async function buildCacheFromSegy(sg,write,prog,tok){
   await write('manifest.json',new Blob([JSON.stringify(man,null,1)],{type:'application/json'}));
   prog(1,'done: '+(totalTiles+lods[1].tiles+lods[2].tiles+lods[3].tiles+1)+' files');
   return man}
-async function pickCacheWriter(){
+async function cacheRootDir(){
   if(!window.showDirectoryPicker)throw new Error('This browser cannot write folders (no File System Access API). Use Chrome or Edge.');
-  const dir=await showDirectoryPicker({mode:'readwrite'});
+  let dir=null;
+  try{const db=await mlIdb();const rec=await new Promise((res,rej)=>{const q=db.transaction('models','readonly').objectStore('models').get('cache-root-handle');q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)});
+    dir=rec&&rec.handle||null;
+    if(dir){let p=await dir.queryPermission({mode:'readwrite'});if(p!=='granted')p=await dir.requestPermission({mode:'readwrite'});if(p!=='granted')dir=null}
+  }catch(e){dir=null}
+  if(!dir){
+    dir=await showDirectoryPicker({mode:'readwrite',startIn:'documents'});
+    try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').put({id:'cache-root-handle',name:'cache root folder',handle:dir,saved:new Date().toISOString()});tx.oncomplete=res;tx.onerror=()=>rej(tx.error)})}catch(e){}}
+  return dir}
+async function pickCacheWriter(segName){
+  let root=null;
+  const df=await rememberedDataFolder();
+  if(df.dir)root=df.dir;
+  else root=await cacheRootDir();
+  const dir=segName?await root.getDirectoryHandle(segName.replace(/\.(sgy|segy)$/i,'')+'_cache',{create:true}):root;
+  if(df.dir&&segName){try{df.scan=await scanDataFolder(df.dir)}catch(e){}}
   const dirs=new Map();
   return async(path,blob)=>{
     const parts=path.split('/');let h=dir;
@@ -561,9 +626,9 @@ async function cacheBuildFlow(){
   if(CBLD.busy)return;
   const body=$('cacheBody');$('cachePan').style.display='flex';$('bCacheGo').disabled=false;$('bCacheCancel').disabled=true;
   const est=Math.round(sg.nIL*sg.nXL*sg.ns*1.13/1048576);
-  body.textContent='File: '+sg.file.name+'\nCube: '+sg.nIL+' inlines x '+sg.nXL+' crosslines x '+sg.ns+' samples\nEstimated cache size: ~'+est+' MB (int8 + LOD levels)\nThe cache folder is written where you choose, on your computer. Nothing is uploaded. Open it later with "Open cache folder\u2026".';
+  body.textContent='File: '+sg.file.name+'\nCube: '+sg.nIL+' inlines x '+sg.nXL+' crosslines x '+sg.ns+' samples\nEstimated cache size: ~'+est+' MB (int8 + LOD levels)\nThe cache folder is written on your computer; nothing is uploaded. Browsers cannot see which folder the SEG-Y sits in, so the app asks for a cache folder once and remembers it; each cube gets a subfolder named after its file. Open it later with "Open cache folder\u2026".';
   $('bCacheGo').onclick=async()=>{
-    let write;try{write=await pickCacheWriter()}catch(e){body.textContent+='\n\n'+e.message;return}
+    let write;try{write=await pickCacheWriter(sg.file.name)}catch(e){body.textContent+='\n\n'+e.message;return}
     CBLD.busy=true;CBLD.tok={cancel:false};$('bCacheGo').disabled=true;$('bCacheCancel').disabled=false;
     try{const man=await buildCacheFromSegy(sg,write,(f,m)=>{body.textContent='Building cache\u2026 '+(f*100).toFixed(0)+'%\n'+m},CBLD.tok);
       body.textContent='Cache built: '+man.lods.reduce((a,l)=>a+l.tiles,0)+' tiles + manifest.json\nCube: '+man.nil+' x '+man.nxl+' x '+man.ns+'\nOpen it any time with "Open cache folder\u2026".';status('Cache built.')}
@@ -1857,7 +1922,7 @@ if(!secExpectedOrigin())status('WARNING: unexpected origin '+location.origin+' -
 /* ===== ML faults panel (opt-in, local models only) ===== */
 const MLF={model:null,raw:null,info:null,prob:null,nx:0,ns:0,thr:0.55,on:false,tok:null,remembered:[]};
 function mlIdb(){return new Promise((res,rej)=>{const r=indexedDB.open('sv-ml',1);r.onupgradeneeded=()=>r.result.createObjectStore('models',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
-async function mlListRemembered(){try{const db=await mlIdb();MLF.remembered=await new Promise((res,rej)=>{const tx=db.transaction('models','readonly');const q=tx.objectStore('models').getAll();q.onsuccess=()=>res((q.result||[]).filter(m=>m.id!=='tracker-current'));q.onerror=()=>rej(q.error)})}catch(e){MLF.remembered=[]}}
+async function mlListRemembered(){try{const db=await mlIdb();MLF.remembered=await new Promise((res,rej)=>{const tx=db.transaction('models','readonly');const q=tx.objectStore('models').getAll();q.onsuccess=()=>res((q.result||[]).filter(m=>m.id!=='tracker-current'&&m.id!=='cache-root-handle'&&m.id!=='data-folder-handle'));q.onerror=()=>rej(q.error)})}catch(e){MLF.remembered=[]}}
 async function mlRemember(){if(!MLF.info)return;try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').put({id:MLF.info.sha,name:MLF.info.name,json:MLF.raw,saved:new Date().toISOString()});tx.oncomplete=res;tx.onerror=()=>rej(tx.error)});await mlListRemembered();mlRender();status('Model kept on this computer (IndexedDB). It loads again next session.')}catch(e){status('Could not store the model: '+e.message)}}
 async function mlForget(id){try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').delete(id);tx.oncomplete=res;tx.onerror=()=>rej(tx.error)});await mlListRemembered();mlRender()}catch(e){status('Could not remove it: '+e.message)}}
 async function mlSha(t){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -3260,6 +3325,25 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     if(_tok.includes('surfsec')){S.type='il';S.k=27;S.ilK=27;await showSection(true)}
     else if(_tok.includes('surf3d')){S.show.sf=true;setView('3d');await ensure3D();draw()}
     else if(_tok.includes('surfmap')){setView('map');if(!S.slice)await loadSlice(500);draw()}}
+  if(_tok.includes('dfolder')){const c={};
+    try{const buf=await (await fetch('f3/f3_3il.sgy')).arrayBuffer();
+     const file=new File([buf],'f3_3il.sgy');const sg=new Segy(file);await sg.init(189,193);
+     const tree={'f3_3il.sgy':new Uint8Array(buf)};
+     const write=async(p,b)=>{const parts=p.split('/');let t=tree['f3_3il_cache']||(tree['f3_3il_cache']={});
+       for(let i=0;i<parts.length-1;i++)t=t[parts[i]]||(t[parts[i]]={});t[parts[parts.length-1]]=new Uint8Array(await b.arrayBuffer())};
+     const man=await buildCacheFromSegy(sg,write,()=>{},null);c.built=man.lods.map(l=>l.tiles);
+     const mkFile=(n,u)=>({kind:'file',name:n,getFile:async()=>new File([u],n)});
+     const mkDir=(n,t)=>({kind:'directory',name:n,queryPermission:async()=>'granted',requestPermission:async()=>'granted',
+       values:async function*(){for(const k of Object.keys(t))yield t[k]instanceof Uint8Array?mkFile(k,t[k]):mkDir(k,t[k])},
+       getFileHandle:async nn=>({getFile:async()=>new File([t[nn]],nn)}),
+       getDirectoryHandle:async nn=>mkDir(nn,t[nn])});
+     const root=mkDir('data',tree);
+     const scan=await scanDataFolder(root);c.scan={files:scan.files.length,caches:scan.caches.length};
+     c.match=!!cacheForSegy(scan,'f3_3il.sgy');c.matchOther=!!cacheForSegy(scan,'other.sgy');
+     await openSegyFromFolder({getFile:async()=>file},scan);
+     c.openedCache=!!(S.segy&&S.segy.cube);c.sec=S.sec?S.sec.nx:0;c.status=$('status').textContent.slice(0,80);
+    }catch(e){c.err=e.message}
+    window.DFCHK=c}
   if(_tok.includes('cachex')){const c={};
     try{const g=async n=>{const r=await fetch('f3cache/f3/'+n);if(!r.ok)throw new Error(n);return r.blob()};
      const sg=await openCache(g);await attachCache(sg);
