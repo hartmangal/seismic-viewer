@@ -787,7 +787,7 @@ const FIXED={sim:1,phs:1,cph:1,ifr:1,dom:1};
 const PROC={agc:1,bp:1,ssm:1,med:1,dip:1,crv:1};
 const PROCINFO={agc:'AGC: automatic gain control. Each sample is divided by the RMS amplitude in a window around it, so weak and strong zones show alike. Not for amplitude interpretation (AVO). Signed output, main palette.',bp:'Bandpass filter: keeps f1 to f3 Hz (set in Freq Hz), zero-phase FIR (Hamming window). Signed output, main palette.',ssm:'Structure-oriented smoothing: dip-steered median filter. It estimates local dip between neighbouring traces, smooths along the reflector, and skips neighbours whose local correlation is poor, and uses a neighbour only if its waveform matches the centre waveform (correlation >= 0.6 over a 13-sample window), so no value is taken across a fault, and the result is kept inside the input amplitude range. Signed output, main palette.',dip:'Apparent dip: local reflector slope along the section, from trace-to-trace correlation, averaged over 7 traces by 17 samples (about -3 to +3 samples per trace, signed). Positive means the event gets later (deeper) towards higher trace numbers. Main palette, signed.',crv:'Dip curvature: change of apparent dip from trace to trace (second derivative of the event shape). Marks bends and fault edges. Signed, main palette.',med:'Median filter 3 by 3 samples: removes isolated noise spikes, keeps steps. Signed output, main palette.'};
 function fval(id){return Math.max(2,Math.min(0.9/(2*S.segy.dt/1000),+$(id).value||30))}
-function morletMag(data,nx,ns,f){const dt=S.segy.dt/1000,sg=5/(2*Math.PI*f)/dt;const hw=Math.min(60,Math.ceil(3*sg));const kc=[],ks=[];for(let k=-hw;k<=hw;k++){const w=Math.exp(-k*k/(2*sg*sg)),ph=2*Math.PI*f*k*dt;kc.push(w*Math.cos(ph));ks.push(w*Math.sin(ph))}
+function morletMag(data,nx,ns,f){if(!GATTR.off){try{return gpuMorlet(data,nx,ns,f)}catch(e){GATTR.lastErr=e}}GATTR.lastEngine='cpu';const dt=S.segy.dt/1000,sg=5/(2*Math.PI*f)/dt;const hw=Math.min(60,Math.ceil(3*sg));const kc=[],ks=[];for(let k=-hw;k<=hw;k++){const w=Math.exp(-k*k/(2*sg*sg)),ph=2*Math.PI*f*k*dt;kc.push(w*Math.cos(ph));ks.push(w*Math.sin(ph))}
   const out=new Float32Array(nx*ns);for(let x=0;x<nx;x++){const o=x*ns;for(let t=0;t<ns;t++){let re=0,im=0;for(let k=-hw;k<=hw;k++){const u=t+k;if(u<0||u>=ns)continue;const d=data[o+u];re+=d*kc[k+hw];im+=d*ks[k+hw]}out[o+t]=Math.hypot(re,im)/(hw+1)}}return out}
 const DOMF=[10,20,30,40,50,60,70,80];
 function hilb(data,nx,ns){const H=[];const Lh=15;for(let k=-Lh;k<=Lh;k++)H.push(k&1?2/(Math.PI*k)*(0.54+0.46*Math.cos(Math.PI*k/(Lh+1))):0);
@@ -808,7 +808,128 @@ function dipField(data,nx,ns){
       dip[o1+t]=bd;cf[o1+t]=Math.max(0,bc)}}
   for(let t=0;t<ns;t++){dip[(nx-1)*ns+t]=dip[(nx-2)*ns+t];cf[(nx-1)*ns+t]=cf[(nx-2)*ns+t]}
   return {dip,cf}}
+/* ===== GPU attributes (WebGL2 fragment shaders via the SVML glKit). Each kind falls back
+   to the CPU loop in computeAttr/morletMag on any GPU problem; GATTR.lastEngine records which ran. ===== */
+const GATTR={ok:null,kit:null,progs:null,off:false,lastEngine:'cpu',lastErr:null};
+const GPU_ATTRS=new Set(['env','rms','agc','bp','med','sim','flk','spf','dom']);
+const GA_HEAD='#version 300 es\nprecision highp float;precision highp int;\nuniform sampler2D inT;\nuniform ivec2 dim;\n';
+const GA_FIR=GA_HEAD+'uniform sampler2D kT;\nuniform int M,nK,mode;\nout vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);\n'
++' float c=texelFetch(inT,P,0).r;\n'
++' float a0=0.0,a1=0.0;\n'
++' for(int k=-M;k<=M;k++){\n'
++'  int u=P.y+k;if(u<0||u>=dim.y)continue;\n'
++'  float d=texelFetch(inT,ivec2(P.x,u),0).r;\n'
++'  a0+=d*texelFetch(kT,ivec2(k+M,0),0).r;\n'
++'  if(nK>1)a1+=d*texelFetch(kT,ivec2(k+M,1),0).r;}\n'
++' float r=mode==1?sqrt(c*c+a0*a0):mode==2?sqrt(a0*a0+a1*a1)/float(M+1):a0;\n'
++' o=vec4(r,0.0,0.0,0.0);}\n';
+const GA_WIN=GA_HEAD+'uniform int W,mode;\nout vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);\n'
++' float c=texelFetch(inT,P,0).r;\n'
++' float sm=0.0;int cnt=0;\n'
++' for(int k=-W;k<=W;k++){int u=P.y+k;if(u<0||u>=dim.y)continue;float d=texelFetch(inT,ivec2(P.x,u),0).r;sm+=d*d;cnt++;}\n'
++' float rms=sqrt(sm/float(cnt));\n'
++' o=vec4(mode==1?c/(rms+1e-9):rms,0.0,0.0,0.0);}\n';
+const GA_SIM=GA_HEAD+'out vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);int x=P.x,t=P.y;\n'
++' float acc=0.0;int n=0;\n'
++' for(int dd=0;dd<2;dd++){\n'
++'  int xn=x+(dd==0?-1:1);if(xn<0||xn>=dim.x)continue;\n'
++'  float ab=0.0,aa=0.0,bb=0.0;\n'
++'  for(int k=-6;k<=6;k++){int u=t+k;if(u<0||u>=dim.y)continue;\n'
++'   float a=texelFetch(inT,ivec2(x,u),0).r,b=texelFetch(inT,ivec2(xn,u),0).r;\n'
++'   ab+=a*b;aa+=a*a;bb+=b*b;}\n'
++'  float den=aa+bb;if(den>0.0)acc+=max(0.0,2.0*ab/den);n++;}\n'
++' o=vec4(n>0?acc/float(n):0.0,0.0,0.0,0.0);}\n';
+const GA_MED=GA_HEAD+'out vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);\n'
++' float v[9];for(int i=0;i<9;i++)v[i]=1e30;\n'
++' int n=0;\n'
++' for(int dx=-1;dx<=1;dx++)for(int dt=-1;dt<=1;dt++){\n'
++'  int x2=P.x+dx,u=P.y+dt;if(x2<0||x2>=dim.x||u<0||u>=dim.y)continue;\n'
++'  v[n]=texelFetch(inT,ivec2(x2,u),0).r;n++;}\n'
++' for(int i=0;i<8;i++)for(int j=0;j<8;j++)if(v[j]>v[j+1]){float t=v[j];v[j]=v[j+1];v[j+1]=t;}\n'
++' o=vec4(v[n>>1],0.0,0.0,0.0);}\n';
+function gattrKit(){if(GATTR.ok!==null)return GATTR.ok;
+ GATTR.ok=false;
+ try{
+  if(!window.SVML||!SVML.glKit)return false;
+  const kit=SVML.glKit();if(!kit)return false;
+  GATTR.kit=kit;
+  GATTR.progs={fir2:kit.prog(GA_FIR),win:kit.prog(GA_WIN),sim:kit.prog(GA_SIM),med:kit.prog(GA_MED)};
+  GATTR.ok=true;
+ }catch(e){GATTR.lastErr=e}
+ return GATTR.ok}
+function _gaSec(data,nx,ns){const sd=new Float32Array(nx*ns*4);
+ for(let x=0;x<nx;x++)for(let y=0;y<ns;y++)sd[(y*nx+x)*4]=data[x*ns+y];
+ return GATTR.kit.tex(nx,ns,sd)}
+function _gaPass(sec,pr,nx,ns,setU){const gl=GATTR.kit.gl,kit=GATTR.kit;
+ const ot=kit.tex(nx,ns,null);kit.drawTo(ot,nx,ns);gl.useProgram(pr.p);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,sec);gl.uniform1i(kit.U(pr,'inT'),0);
+ gl.uniform2i(kit.U(pr,'dim'),nx,ns);
+ if(setU)setU(pr);
+ gl.drawArrays(gl.TRIANGLES,0,3);return ot}
+function _gaRead(t,nx,ns){const gl=GATTR.kit.gl,kit=GATTR.kit;
+ kit.drawTo(t,nx,ns);const rb=new Float32Array(nx*ns*4);
+ gl.readPixels(0,0,nx,ns,gl.RGBA,gl.FLOAT,rb);gl.deleteTexture(t);
+ const out=new Float32Array(nx*ns);for(let x=0;x<nx;x++)for(let y=0;y<ns;y++)out[x*ns+y]=rb[(y*nx+x)*4];return out}
+function _gaFir(sec,nx,ns,rows,mode,M){const gl=GATTR.kit.gl,kit=GATTR.kit;
+ const w=rows[0].length,kd=new Float32Array(w*rows.length*4);
+ for(let r=0;r<rows.length;r++)for(let i=0;i<w;i++)kd[(r*w+i)*4]=rows[r][i];
+ const kt=kit.tex(w,rows.length,kd);
+ const ot=_gaPass(sec,GATTR.progs.fir2,nx,ns,pr=>{
+  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,kt);gl.uniform1i(kit.U(pr,'kT'),1);
+  gl.uniform1i(kit.U(pr,'M'),M);gl.uniform1i(kit.U(pr,'nK'),rows.length);gl.uniform1i(kit.U(pr,'mode'),mode)});
+ gl.deleteTexture(kt);return ot}
+function _gaMorletRows(f,dt){const sg=5/(2*Math.PI*f)/dt,hw=Math.min(60,Math.ceil(3*sg));const kc=[],ks=[];
+ for(let k=-hw;k<=hw;k++){const w=Math.exp(-k*k/(2*sg*sg)),ph=2*Math.PI*f*k*dt;kc.push(w*Math.cos(ph));ks.push(w*Math.sin(ph))}
+ return {rows:[kc,ks],hw}}
+function gpuMorlet(data,nx,ns,f){
+ if(GATTR.off||!gattrKit())throw new Error('gpu off');
+ const kit=GATTR.kit,gl=kit.gl;
+ if(nx>kit.maxTex||ns>kit.maxTex)throw new Error('section too large for GPU textures');
+ const sec=_gaSec(data,nx,ns);
+ const m=_gaMorletRows(f,S.segy.dt/1000);
+ const out=_gaRead(_gaFir(sec,nx,ns,m.rows,2,m.hw),nx,ns);
+ gl.deleteTexture(sec);GATTR.lastEngine='gpu';return out}
+function gpuAttr(kind,data,nx,ns){
+ if(GATTR.off||!gattrKit())throw new Error('gpu off');
+ const kit=GATTR.kit,gl=kit.gl;
+ if(nx>kit.maxTex||ns>kit.maxTex)throw new Error('section too large for GPU textures');
+ const sec=_gaSec(data,nx,ns);
+ let outT=null;
+ if(kind==='env'){const H=[];const Lh=15;
+  for(let k=-Lh;k<=Lh;k++)H.push(k&1?2/(Math.PI*k)*(0.54+0.46*Math.cos(Math.PI*k/(Lh+1))):0);
+  H.reverse(); /* CPU convolves with u=t-k; the shader samples u=t+k */
+  outT=_gaFir(sec,nx,ns,[H],1,Lh)}
+ else if(kind==='bp'){const dt=S.segy.dt/1000,nyq=1/(2*dt);
+  const fl=Math.max(0.02,Math.min(Math.min(fval('f1'),fval('f3'))/nyq,0.9)),fh=Math.max(fl+0.02,Math.min(Math.max(fval('f1'),fval('f3'))/nyq,0.98));
+  const M=Math.min(64,Math.max(16,Math.round(3/fl)));const h=[];
+  for(let k=-M;k<=M;k++){const win=0.54+0.46*Math.cos(Math.PI*k/(M+1));
+   const lp=f=>k===0?2*f:Math.sin(2*Math.PI*f*k)/(Math.PI*k);
+   h.push(win*(lp(fh)-lp(fl)))}
+  outT=_gaFir(sec,nx,ns,[h],0,M)}
+ else if(kind==='rms')outT=_gaPass(sec,GATTR.progs.win,nx,ns,pr=>{gl.uniform1i(kit.U(pr,'W'),5);gl.uniform1i(kit.U(pr,'mode'),0)});
+ else if(kind==='agc')outT=_gaPass(sec,GATTR.progs.win,nx,ns,pr=>{gl.uniform1i(kit.U(pr,'W'),Math.max(5,Math.round(ns/16)));gl.uniform1i(kit.U(pr,'mode'),1)});
+ else if(kind==='med')outT=_gaPass(sec,GATTR.progs.med,nx,ns,null);
+ else if(kind==='sim'||kind==='flk')outT=_gaPass(sec,GATTR.progs.sim,nx,ns,null);
+ else if(kind==='spf'){const m=_gaMorletRows(fval('f2'),S.segy.dt/1000);outT=_gaFir(sec,nx,ns,m.rows,2,m.hw)}
+ else if(kind==='dom'){
+  const mags=DOMF.map(f=>{const m=_gaMorletRows(f,S.segy.dt/1000);return _gaRead(_gaFir(sec,nx,ns,m.rows,2,m.hw),nx,ns)});
+  gl.deleteTexture(sec);
+  const out=new Float32Array(nx*ns),best=new Float32Array(nx*ns).fill(-1);
+  for(let q=0;q<DOMF.length;q++)for(let i=0;i<out.length;i++)if(mags[q][i]>best[i]){best[i]=mags[q][i];out[i]=q/(DOMF.length-1)}
+  GATTR.lastEngine='gpu';return out}
+ else throw new Error('no gpu kernel for '+kind);
+ const out=_gaRead(outT,nx,ns);gl.deleteTexture(sec);
+ if(kind==='flk')for(let i=0;i<out.length;i++)out[i]=1-out[i];
+ GATTR.lastEngine='gpu';return out}
+function _gaEngineNote(){return GATTR.lastEngine==='gpu'?' (GPU engine)':' (CPU engine)'}
+
 function computeAttr(kind,data,nx,ns){
+  if(GPU_ATTRS.has(kind)&&!GATTR.off){try{return gpuAttr(kind,data,nx,ns)}catch(e){GATTR.lastErr=e}}
+  GATTR.lastEngine='cpu';
   const out=new Float32Array(nx*ns);
   if(kind==='agc'){const w=Math.max(5,Math.round(ns/16));
     for(let x=0;x<nx;x++){const o=x*ns;
@@ -876,17 +997,17 @@ function computeAttr(kind,data,nx,ns){
   return out}
 function renderImage(){
   if(S.attr&&PROC[S.attr]&&S.sec){const nx=S.sec.nx,ns=S.segy.ns,data=dispData();const P=computeAttr(S.attr,data,nx,ns);
-    renderImageAmp(P);$('attrInfo').textContent=PROCINFO[S.attr];return}
+    renderImageAmp(P);$('attrInfo').textContent=PROCINFO[S.attr]+_gaEngineNote();return}
   if(S.attr==='rgb'&&S.sec){const nx=S.sec.nx,ns=S.segy.ns,data=dispData();const ch=['f1','f2','f3'].map(id=>morletMag(data,nx,ns,fval(id)));const nm=ch.map(a=>clipOf(a)||1);const gk=(+$('gain').value/1.6);
     const c=document.createElement('canvas');c.width=nx;c.height=ns;const g=c.getContext('2d');const im=g.createImageData(nx,ns);
     for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){const o=(t*nx+x)*4,i=x*ns+t;for(let k=0;k<3;k++){let v=ch[k][i]/nm[k]*gk;im.data[o+k]=Math.round(255*(v>1?1:v))}im.data[o+3]=255}
-    g.putImageData(im,0,0);S.img=c;$('attrInfo').textContent='RGB blend: red = '+fval('f1')+' Hz, green = '+fval('f2')+' Hz, blue = '+fval('f3')+' Hz (magnitude, Morlet wavelet). Colour is not the only cue: use the single frequency (f2) or dominant frequency options for a colorblind-safe view.';return}
+    g.putImageData(im,0,0);S.img=c;$('attrInfo').textContent='RGB blend: red = '+fval('f1')+' Hz, green = '+fval('f2')+' Hz, blue = '+fval('f3')+' Hz (magnitude, Morlet wavelet). Colour is not the only cue: use the single frequency (f2) or dominant frequency options for a colorblind-safe view.'+_gaEngineNote();return}
   if(S.attr&&S.attr!=='amp'&&S.sec){const nx=S.sec.nx,ns=S.segy.ns,data=dispData();const A=computeAttr(S.attr,data,nx,ns);
     let norm=1;if(S.attr!=='sim'){norm=clipOf(A)||1}
     const c=document.createElement('canvas');c.width=nx;c.height=ns;const g=c.getContext('2d');const im=g.createImageData(nx,ns);const L=PALS[S.apal||'civ'];const gain=FIXED[S.attr]?1:(+$('gain').value/norm)/1.6;
     for(let x=0;x<nx;x++)for(let t=0;t<ns;t++){let v=A[x*ns+t]*gain;v=v<0?0:v>1?1:v;const q=Math.round(v*255);const o=(t*nx+x)*4;im.data[o]=L[q*3];im.data[o+1]=L[q*3+1];im.data[o+2]=L[q*3+2];im.data[o+3]=255}
     g.putImageData(im,0,0);S.img=c;
-    $('attrInfo').textContent={env:'Envelope: instantaneous amplitude, dark = weak, yellow = strong.',rms:'RMS amplitude in an 11-sample window, dark = weak, yellow = strong.',spf:'Spectral magnitude at f2 (Hz), Morlet wavelet, yellow = strong at that frequency (tuning/frequency slice).',dom:'Dominant frequency among 10 to 80 Hz (step 10): dark = 10 Hz, yellow = 80 Hz.',ifr:'Instantaneous frequency, 0 Hz (dark) to Nyquist (yellow), smoothed.',phs:'Instantaneous phase, -180 (dark) to +180 degrees (yellow).',cph:'Cosine of phase, -1 (dark) to +1 (yellow). Continuous events.',swt:'Sweetness: envelope divided by the square root of frequency, yellow = high.',rai:'Relative acoustic impedance: absolute running sum of the trace (no low-frequency model), yellow = high.',edg:'Edge detection: gradient of the envelope, yellow = sharp change.',flk:'Fault likelihood: 1 minus trace-to-trace similarity, 0 (dark) = neighbouring traces match, 1 (yellow) = they differ, as across a fault. Screening layer only, not a fault pick: steep dip and noise also lower similarity; confirm any fault on the section.',sim:'Similarity: 1 (yellow) = neighbouring traces match, 0 (dark blue) = they differ, e.g. at faults.'}[S.attr];return}
+    $('attrInfo').textContent={env:'Envelope: instantaneous amplitude, dark = weak, yellow = strong.',rms:'RMS amplitude in an 11-sample window, dark = weak, yellow = strong.',spf:'Spectral magnitude at f2 (Hz), Morlet wavelet, yellow = strong at that frequency (tuning/frequency slice).',dom:'Dominant frequency among 10 to 80 Hz (step 10): dark = 10 Hz, yellow = 80 Hz.',ifr:'Instantaneous frequency, 0 Hz (dark) to Nyquist (yellow), smoothed.',phs:'Instantaneous phase, -180 (dark) to +180 degrees (yellow).',cph:'Cosine of phase, -1 (dark) to +1 (yellow). Continuous events.',swt:'Sweetness: envelope divided by the square root of frequency, yellow = high.',rai:'Relative acoustic impedance: absolute running sum of the trace (no low-frequency model), yellow = high.',edg:'Edge detection: gradient of the envelope, yellow = sharp change.',flk:'Fault likelihood: 1 minus trace-to-trace similarity, 0 (dark) = neighbouring traces match, 1 (yellow) = they differ, as across a fault. Screening layer only, not a fault pick: steep dip and noise also lower similarity; confirm any fault on the section.',sim:'Similarity: 1 (yellow) = neighbouring traces match, 0 (dark blue) = they differ, e.g. at faults.'}[S.attr]+_gaEngineNote();return}
   $('attrInfo').textContent='';
   return renderImageAmp()}
 function renderImageAmp(P){
@@ -3527,9 +3648,30 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     const mC={format:'svml1',kind:'fault-seg-2d',name:'gpu-test-fallback',patch:[9000,32],input:'amp+mismatch4',norm:'rms',layers:[mkConv(r2,2,1,1),{op:'sigmoid'}]};
     const f=await SVML.runSection(SVML.parse(JSON.stringify(mC)),S.sec.data,nx,ns,null,null);
     c.C={engine:SVML.lastEngine,gpuError:String(SVML.lastGpuError&&SVML.lastGpuError.message).slice(0,60),nan:f.filter(v=>isNaN(v)).length,min:+Math.min(...f).toFixed(3),max:+Math.max(...f).toFixed(3)};
-    await mlUse(txt,'gpu test');MLF.prob=A.pg;MLF.nx=nx;MLF.ns=ns;MLF.on=true;MLF.thr=0.55;draw();
+    let mm=0;for(let i=0;i<A.pg.length;i++)if((A.pg[i]>=0.55)!==(A.pc[i]>=0.55))mm++;
+    c.maskMismatch=mm;c.maskN=A.pg.length;
+    await mlUse(txt,'gpu test');MLF.prob=_tok.includes('mlcpu')?A.pc:A.pg;MLF.nx=nx;MLF.ns=ns;MLF.on=true;MLF.thr=0.55;draw();
    }catch(e){c.err=e.message}
    window.MLGPU=c}
+  if(_tok.includes('attrgpu')){const c={};
+   try{
+    if(!window.SVML||!SVML.glKit||!SVML.glKit())throw new Error('no GPU kit');
+    const nx=S.sec.nx,ns=S.segy.ns,data=S.sec.data;
+    const kinds=['env','rms','agc','bp','med','sim','flk','spf','dom','ifr','ssm','rai'];
+    c.r={};
+    for(const k of kinds){
+      GATTR.off=true;let t0=performance.now();const a=computeAttr(k,data,nx,ns);const tC=Math.round(performance.now()-t0);const eC=GATTR.lastEngine;
+      GATTR.off=false;t0=performance.now();const b=computeAttr(k,data,nx,ns);const tG=Math.round(performance.now()-t0);
+      let mx=0,nan=0;for(let i=0;i<a.length;i++){if(isNaN(b[i]))nan++;const d=Math.abs(a[i]-b[i]);if(d>mx)mx=d}
+      const cl=clipOf(a)||1;
+      c.r[k]={eC,eG:GATTR.lastEngine,maxDiff:+mx.toExponential(2),rel:+(mx/cl).toExponential(2),nan,cpuMs:tC,gpuMs:tG}}
+    GATTR.off=true;const m0=morletMag(data,nx,ns,fval('f2'));const eC2=GATTR.lastEngine;
+    GATTR.off=false;const m1=morletMag(data,nx,ns,fval('f2'));
+    let mx=0;for(let i=0;i<m0.length;i++){const d=Math.abs(m0[i]-m1[i]);if(d>mx)mx=d}
+    c.morlet={eC:eC2,eG:GATTR.lastEngine,maxDiff:+mx.toExponential(2),rel:+(mx/(clipOf(m0)||1)).toExponential(2)};
+    S.attr='sim';$('attr').value='sim';renderImage();draw();c.info=$('attrInfo').textContent.slice(-14);
+   }catch(e){c.err=e.message}
+   window.ATTRGPU=c}
   if(_tok.includes('mztest')){const c={};await ensureAff();
     addItem('horizon');const it=S.items[S.sel];it.name='MZ1';
     const s=S.segy,il=s.il0,xl=s.xl0;
