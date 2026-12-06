@@ -59,6 +59,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
   <button id="bSec" title="Security and privacy: what this page loads, stores and sends, plus a pinned offline copy">Security</button>
   <button id="bMl" title="ML faults: run a local, user-supplied model on the current section. Opt-in, nothing is uploaded">ML</button>
   <button id="bRgt" title="RGT: dense relative geologic time from dip-guided least squares (local, GPU with CPU fallback). Shows contour overlay on the current section">RGT</button>
+  <button id="bWhl" title="Wheeler transform: flatten the section on its RGT field so geologic-time surfaces become horizontal. Hatched bands are missing section (lacunae). Local, GPU with CPU fallback">Wheeler</button>
   <button id="bDemo"></button>
   <button id="bDemo2" title="Generated 2D line cut from the synthetic demo cube (real SEG-Y bytes, position only in the CDP header word)">Demo 2D line</button>
   <input type="file" id="file" hidden accept=".sgy,.segy,.SGY,.SEGY,*/*">
@@ -1008,7 +1009,7 @@ const GR_RED=GA_HEAD+'uniform sampler2D inH;\nuniform ivec2 src;\nuniform int mu
 +'  float v=texelFetch(inT,q,0).r;\n'
 +'  acc+=mul==1?v*texelFetch(inH,q,0).r:v;}\n'
 +' o=vec4(acc,0.0,0.0,0.0);}\n';
-function gattrKit(){if(GATTR.ok!==null)return GATTR.ok;
+function gattrKit(){if(GATTR.ok)return true; /* a false is not cached: SVML may load later */
  GATTR.ok=false;
  try{
   if(!window.SVML||!SVML.glKit)return false;
@@ -1038,10 +1039,80 @@ function _gaRead(t,nx,ns){const gl=GATTR.kit.gl,kit=GATTR.kit;
  kit.drawTo(t,nx,ns);const rb=new Float32Array(nx*ns*4);
  gl.readPixels(0,0,nx,ns,gl.RGBA,gl.FLOAT,rb);gl.deleteTexture(t);
  const out=new Float32Array(nx*ns);for(let x=0;x<nx;x++)for(let y=0;y<ns;y++)out[x*ns+y]=rb[(y*nx+x)*4];return out}
+/* ===== Wheeler transform (flatten on RGT): inverse warp of the section so iso-RGT
+   surfaces become horizontal. Lacunae (RGT jumps, e.g. fault throw) are flagged and
+   rendered hatched. GPU with CPU fallback. ===== */
+const GWHL=GA_HEAD.replace('uniform sampler2D inT;','uniform sampler2D inT;uniform sampler2D inR;')
++'uniform float rmin,rmax;\nout vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);int x=P.x,r=P.y;\n'
++' float rv=rmin+(rmax-rmin)*(float(r)+0.5)/float(dim.y);\n'
++' int lo=0,hi=dim.y-1;\n'
++' for(int it=0;it<24;it++){if(lo>=hi)break;int mid=(lo+hi)/2;\n'
++'  if(texelFetch(inR,ivec2(x,mid),0).r<rv)lo=mid+1;else hi=mid;}\n'
++' int y=lo;\n'
++' float v0=texelFetch(inR,ivec2(x,max(y-1,0)),0).r;\n'
++' float v1=texelFetch(inR,ivec2(x,min(y,dim.y-1)),0).r;\n'
++' float amp=0.0,gap=0.0;\n'
++' if(y>0&&v1-v0>2.5&&rv>v0&&rv<v1){gap=1.0;}\n'
++' else{float f=v1>v0?clamp((rv-v0)/(v1-v0),0.0,1.0):0.0;\n'
++'  float a0=texelFetch(inT,ivec2(x,max(y-1,0)),0).r;\n'
++'  float a1=texelFetch(inT,ivec2(x,min(y,dim.y-1)),0).r;\n'
++'  amp=mix(a0,a1,f);}\n'
++' o=vec4(amp,gap,0.0,0.0);}\n';
+const WHEEL={lastEngine:'cpu',lastErr:null};
+function wheelerGpu(data,rgt,nx,ns){
+ if(!gattrKit())throw new Error('wheeler gpu unavailable');
+ const kit=GATTR.kit,gl=kit.gl;
+ if(nx>kit.maxTex||ns>kit.maxTex)throw new Error('section too large for GPU textures');
+ if(!WHEEL.prog)WHEEL.prog=kit.prog(GWHL);
+ let lo=Infinity,hi=-Infinity;for(let i=0;i<rgt.length;i++){const v=rgt[i];if(v<lo)lo=v;if(v>hi)hi=v}
+ const sec=_gaSec(data,nx,ns),rT=_grTex2(nx,ns,rgt,null);
+ const ot=kit.tex(nx,ns,null);kit.drawTo(ot,nx,ns);gl.useProgram(WHEEL.prog.p);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,sec);gl.uniform1i(kit.U(WHEEL.prog,'inT'),0);
+ gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,rT);gl.uniform1i(kit.U(WHEEL.prog,'inR'),1);
+ gl.uniform2i(kit.U(WHEEL.prog,'dim'),nx,ns);
+ gl.uniform1f(kit.U(WHEEL.prog,'rmin'),lo);gl.uniform1f(kit.U(WHEEL.prog,'rmax'),hi);
+ gl.drawArrays(gl.TRIANGLES,0,3);
+ kit.drawTo(ot,nx,ns);const rb=new Float32Array(nx*ns*4);
+ gl.readPixels(0,0,nx,ns,gl.RGBA,gl.FLOAT,rb);
+ gl.deleteTexture(ot);gl.deleteTexture(sec);gl.deleteTexture(rT);
+ const out=new Float32Array(nx*ns),gap=new Uint8Array(nx*ns);
+ for(let x=0;x<nx;x++)for(let y=0;y<ns;y++){const k=(y*nx+x)*4;out[x*ns+y]=rb[k];gap[x*ns+y]=rb[k+1]>0.5?1:0}
+ WHEEL.lastEngine='gpu';return {flat:out,gap,rmin:lo,rmax:hi}}
+function wheelerCpu(data,rgt,nx,ns){
+ let lo=Infinity,hi=-Infinity;for(let i=0;i<rgt.length;i++){const v=rgt[i];if(v<lo)lo=v;if(v>hi)hi=v}
+ const out=new Float32Array(nx*ns),gap=new Uint8Array(nx*ns);
+ for(let x=0;x<nx;x++){const o=x*ns;
+  for(let r=0;r<ns;r++){
+   const rv=lo+(hi-lo)*(r+0.5)/ns;
+   let a=0,b=ns-1;
+   while(a<b){const m=(a+b)>>1;if(rgt[o+m]<rv)a=m+1;else b=m}
+   const y=a;
+   const v0=rgt[o+Math.max(y-1,0)],v1=rgt[o+Math.min(y,ns-1)];
+   if(y>0&&v1-v0>2.5&&rv>v0&&rv<v1){gap[o+r]=1}
+   else{const f=v1>v0?Math.max(0,Math.min(1,(rv-v0)/(v1-v0))):0;
+    out[o+r]=data[o+Math.max(y-1,0)]*(1-f)+data[o+Math.min(y,ns-1)]*f}}}
+ WHEEL.lastEngine='cpu';return {flat:out,gap,rmin:lo,rmax:hi}}
+function wheelerCompute(data,rgt,nx,ns){
+ try{return wheelerGpu(data,rgt,nx,ns)}catch(e){WHEEL.lastErr=e;return wheelerCpu(data,rgt,nx,ns)}}
+const GR_DIAG=GA_HEAD.replace('uniform sampler2D inT;','uniform sampler2D inD;')
++'uniform sampler2D inA;\nuniform float lam,am2;\nout vec4 o;\nvoid main(){\n'
++'/* diagonal of A^T A: squared coefficients of every equation touching P */\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);int i=P.x,j=P.y;\n'
++' float acc=6.0*lam*lam;\n'
++' if(i<dim.x-1){vec2 dc=texelFetch(inD,ivec2(i,j),0).rg;acc+=dc.y*dc.y*(1.0+dc.x)*(1.0+dc.x);}\n'
++' if(i>0){float cf=texelFetch(inD,ivec2(i-1,j),0).g;acc+=cf*cf;}\n'
++' if(j>0&&i<dim.x-1){vec2 dc=texelFetch(inD,ivec2(i,j-1),0).rg;acc+=dc.y*dc.y*dc.x*dc.x;}\n'
++' vec4 a=texelFetch(inA,P,0);if(a.g>0.5)acc+=am2;\n'
++' o=vec4(max(acc,1e-9),0.0,0.0,0.0);}\n';
+const GR_Z=GA_HEAD.replace('uniform sampler2D inT;','uniform sampler2D inR;')
++'uniform sampler2D inD2;\nout vec4 o;\nvoid main(){\n'
++' ivec2 P=ivec2(gl_FragCoord.xy);\n'
++' o=vec4(texelFetch(inR,P,0).r/texelFetch(inD2,P,0).r,0.0,0.0,0.0);}\n';
 function grgtKit(){if(!gattrKit())return false;
  if(GRGT.progs)return true;
  try{const kit=GATTR.kit;
-  GRGT.progs={ata:kit.prog(GR_ATA),b:kit.prog(GR_B),cpy:kit.prog(GR_COPY),ux:kit.prog(GR_UPDX),ur:kit.prog(GR_UPDR),up:kit.prog(GR_UPDP),red:kit.prog(GR_RED)};
+  GRGT.progs={ata:kit.prog(GR_ATA),b:kit.prog(GR_B),cpy:kit.prog(GR_COPY),ux:kit.prog(GR_UPDX),ur:kit.prog(GR_UPDR),up:kit.prog(GR_UPDP),red:kit.prog(GR_RED),diag:kit.prog(GR_DIAG),z:kit.prog(GR_Z)};
   return true}catch(e){GRGT.lastErr=e;return false}}
 function _grTex2(nx,ns,r,g){const sd=new Float32Array(nx*ns*4); /* inputs are trace-major (x*ns+y), like _gaSec */
  for(let x=0;x<nx;x++)for(let y=0;y<ns;y++){const k=x*ns+y,o=(y*nx+x)*4;sd[o]=r?r[k]:0;sd[o+1]=g?g[k]:0}
@@ -1069,6 +1140,21 @@ function _grAta(pT,dT,aT,nx,ns,lam,am2){
  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,aT);gl.uniform1i(kit.U(pr,'inA'),2);
  gl.uniform2i(kit.U(pr,'dim'),nx,ns);
  gl.uniform1f(kit.U(pr,'lam'),lam);gl.uniform1f(kit.U(pr,'am2'),am2);
+ gl.drawArrays(gl.TRIANGLES,0,3);return ot}
+function _grDiag(dT,aT,nx,ns,lam,am2){
+ const kit=GATTR.kit,gl=kit.gl,pr=GRGT.progs.diag;
+ const ot=kit.tex(nx,ns,null);kit.drawTo(ot,nx,ns);gl.useProgram(pr.p);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,dT);gl.uniform1i(kit.U(pr,'inD'),0);
+ gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,aT);gl.uniform1i(kit.U(pr,'inA'),1);
+ gl.uniform2i(kit.U(pr,'dim'),nx,ns);
+ gl.uniform1f(kit.U(pr,'lam'),lam);gl.uniform1f(kit.U(pr,'am2'),am2);
+ gl.drawArrays(gl.TRIANGLES,0,3);return ot}
+function _grZ(rT,DT,nx,ns){
+ const kit=GATTR.kit,gl=kit.gl,pr=GRGT.progs.z;
+ const ot=kit.tex(nx,ns,null);kit.drawTo(ot,nx,ns);gl.useProgram(pr.p);
+ gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,rT);gl.uniform1i(kit.U(pr,'inR'),0);
+ gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,DT);gl.uniform1i(kit.U(pr,'inD2'),1);
+ gl.uniform2i(kit.U(pr,'dim'),nx,ns);
  gl.drawArrays(gl.TRIANGLES,0,3);return ot}
 function _grB(aT,nx,ns,am2){
  const kit=GATTR.kit,gl=kit.gl,pr=GRGT.progs.b;
@@ -1145,10 +1231,28 @@ function grgtMono(rgt,nx,ns){ /* per-trace cumulative max along samples */
  for(let x=0;x<nx;x++){let m=rgt[x*ns];for(let y=1;y<ns;y++){const k=x*ns+y;
   if(rgt[k]<m)rgt[k]=m;else m=rgt[k]}}
  return rgt}
+/* fault-aware step: where trace-to-trace similarity is low (fault), search a large vertical shift
+   s in [-SM,SM] samples that best matches trace x window to trace x+1 window; use it as the local
+   "dip" so the RGT equation ties the two sides across the throw. CPU (cheap, only low-sim cells). */
+function grgtFaultShift(data,dip,cf,nx,ns,SM,W){
+ SM=SM||16;W=W||6;let n=0;
+ for(let x=0;x<nx-1;x++){const o=x*ns,o2=(x+1)*ns;
+  for(let t=W;t<ns-W;t++){
+   if(cf[o+t]>=0.5)continue;
+   let best=-2,bs=0;
+   for(let sh=-SM;sh<=SM;sh++){
+    if(t+sh-W<0||t+sh+W>=ns)continue;
+    let ab=0,aa=0,bb=0;
+    for(let k=-W;k<=W;k++){const a=data[o+t+k],b=data[o2+t+sh+k];ab+=a*b;aa+=a*a;bb+=b*b}
+    const c=aa>0&&bb>0?ab/Math.sqrt(aa*bb):0;
+    if(c>best){best=c;bs=sh}}
+   if(best>0.6&&Math.abs(bs)>2){dip[o+t]=bs;cf[o+t]=best;n++}}}
+ return n}
 function grgtCompute(data,nx,ns,picks,opt){ /* picks:[{x,t,value}]; returns {rgt,engine,iters,res} */
- opt=opt||{};const lam=opt.lam||0.3,am=opt.am||8,iters=opt.iters||400,tol=opt.tol||1e-6;
+ opt=opt||{};const lam=opt.lam||0.3,am=opt.am||8,iters=opt.iters||1500,tol=opt.tol||1e-5;
  const dip=gpuAttr('dip',data,nx,ns);
  const cf=gpuAttr('sim',data,nx,ns);
+ GRGT.faultCells=(opt.fault===false)?0:grgtFaultShift(data,dip,cf,nx,ns);
  const av=new Float32Array(nx*ns),af=new Float32Array(nx*ns);
  let amUse=am;
  if(picks&&picks.length){for(const p2 of picks){const i=Math.round(p2.x),j=Math.round(p2.t);
@@ -1373,13 +1477,14 @@ function drawSec(){
   const v=S.view;
   ctx.save();ctx.beginPath();ctx.rect(ML,MT,W-ML,H-MT);ctx.clip();
   ctx.imageSmoothingEnabled=true;
-  const cmpOn=S.cmp!=='off'&&S.imgRaw&&S.attr&&S.attr!=='amp';
+  const cmpOn=S.cmp!=='off'&&S.imgRaw&&S.attr&&S.attr!=='amp'&&!WHL.on;
+  const img0=(WHL.on&&WHL.img)?WHL.img:S.img;
   if(cmpOn&&S.cmp==='raw'){ctx.drawImage(S.imgRaw,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy)}
   else if(cmpOn&&S.cmp==='split'){const fx=v.ox+S.sec.nx*v.sx*(+$('cmpPos').value/100);
     ctx.drawImage(S.img,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy);
     ctx.save();ctx.beginPath();ctx.rect(0,0,fx,H);ctx.clip();ctx.drawImage(S.imgRaw,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy);ctx.restore();
     ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.setLineDash([8,5]);ctx.beginPath();ctx.moveTo(fx,MT);ctx.lineTo(fx,H);ctx.stroke();ctx.setLineDash([]);ctx.lineWidth=1}
-  else ctx.drawImage(S.img,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy);
+  else ctx.drawImage(img0,v.ox,v.oy,S.sec.nx*v.sx,s.ns*v.sy);
   if(cmpOn){const aname=(document.querySelector('#attr option[value="'+S.attr+'"]')||{}).textContent||S.attr;ctx.font='bold 13px system-ui';ctx.textAlign='left';
     const lab=(t,x)=>{const tw=ctx.measureText(t).width;ctx.fillStyle='rgba(0,0,0,0.75)';ctx.fillRect(x,MT+4,tw+10,22);ctx.fillStyle='#fff';ctx.fillText(t,x+5,MT+20)};
     if(S.cmp==='raw')lab('1  BEFORE (raw amplitude). Press B to switch back',ML+6);
@@ -1412,7 +1517,7 @@ function drawSec(){
     const label=(fault?'F: ':'H: ')+it.name;const tw=ctx.measureText(label).width;let lx=px(f.x)+9;if(lx+tw>W-6){lx=px(f.x)-9-tw}const ly=py(rowOf(f.x,f.t))-9;
     ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(label,lx,ly);ctx.fillStyle='#fff';ctx.fillText(label,lx,ly);
   }
-  drawMLSec(ctx);drawRGTSec(ctx);
+  drawMLSec(ctx);drawRGTSec(ctx);drawWheelerSec(ctx);
   ctx.restore();
   // axes
   ctx.fillStyle='#161a1f';ctx.fillRect(0,0,W,MT);ctx.fillRect(0,0,ML,H);
@@ -2505,6 +2610,23 @@ $('bRgt').onclick=async()=>{
   RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;
   draw();status('RGT ready ('+R.engine.toUpperCase()+', '+R.iters+' iters, '+Math.round(performance.now()-t0)+' ms, residual '+R.res.toExponential(1)+'). Contours on. Click RGT again to hide.')}
  catch(e){status('RGT failed: '+(e&&e.message||e))}};
+$('bWhl').onclick=async()=>{
+ if(!S.sec||!S.segy){status('Open a section first.');return}
+ if(WHL.on&&WHL.key===rgtKey()){WHL.on=false;draw();status('Wheeler view off.');return}
+ const nx=S.sec.nx,ns=S.segy.ns;
+ status('Wheeler: solving RGT, then flattening ('+nx+' traces)\u2026');
+ await new Promise(r=>setTimeout(r,30));
+ try{
+  const t0=performance.now();
+  if(!(RGTS.rgt&&RGTS.key===rgtKey())){
+   const R=grgtCompute(S.sec.data,nx,ns,null,{});
+   RGTS.rgt=R.rgt;RGTS.nx=nx;RGTS.ns=ns;RGTS.key=rgtKey();RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res}
+  const W=wheelerCompute(S.sec.data,RGTS.rgt,nx,ns);
+  WHL.flat=W.flat;WHL.gap=W.gap;WHL.nx=nx;WHL.ns=ns;WHL.key=rgtKey();
+  WHL.engine=WHEEL.lastEngine;WHL.gapCells=W.gap.reduce((a,b)=>a+b,0);
+  wheelerImage();WHL.on=true;draw();
+  status('Wheeler view on ('+WHL.engine.toUpperCase()+', '+Math.round(performance.now()-t0)+' ms). '+WHL.gapCells+' lacuna cells hatched. Click Wheeler again to restore.')}
+ catch(e){status('Wheeler failed: '+(e&&e.message||e))}};
 $('bMlClose').onclick=()=>{$('mlPan').style.display='none'};
 $('mlPan').onclick=e=>{if(e.target.id==='mlPan')$('mlPan').style.display='none'};
 $('bMlLoad').onclick=()=>$('mlFile').click();
@@ -2560,6 +2682,21 @@ function drawRGTSec(ctx){
  ctx.setLineDash([]);ctx.font='bold 11px system-ui';ctx.textAlign='right';
  const t='RGT contours ('+nL+' levels, '+RGTS.engine+', '+RGTS.iters+' iters, res '+RGTS.res.toExponential(1)+')';
  const tx=cv.width-8;ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(t,tx,32);ctx.fillStyle='#fff';ctx.fillText(t,tx,32);
+ ctx.restore()}
+const WHL={on:false,img:null,flat:null,gap:null,nx:0,ns:0,key:'',engine:'',gapCells:0};
+function wheelerImage(){WHL.img=imgFromData(WHL.nx,WHL.ns,(x,y)=>WHL.flat[x*WHL.ns+y],clipOf(WHL.flat))}
+function drawWheelerSec(ctx){
+ if(!WHL.on||!WHL.gap||!S.sec)return;
+ if(WHL.nx!==S.sec.nx||WHL.ns!==S.segy.ns||WHL.key!==rgtKey())return;
+ ctx.save();ctx.strokeStyle='rgba(255,255,255,0.8)';ctx.lineWidth=1;
+ const sx=Math.max(2,S.view.sx),sy=Math.max(2,S.view.sy);
+ for(let x=0;x<WHL.nx;x++){const o=x*WHL.ns;
+  for(let y=0;y<WHL.ns;y++){if(!WHL.gap[o+y])continue;
+   const X=px(x)-S.view.sx/2,Y=py(rowOf(x,y*S.segy.dt))-S.view.sy/2;
+   ctx.beginPath();ctx.moveTo(X,Y+sy);ctx.lineTo(X+sx,Y);ctx.stroke()}}
+ ctx.font='bold 11px system-ui';ctx.textAlign='right';
+ const t='WHEELER-FLATTENED (RGT domain, '+WHL.engine+'). Hatched = missing section (lacunae: fault throw / unconformity)';
+ ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(t,cv.width-8,50);ctx.fillStyle='#fff';ctx.fillText(t,cv.width-8,50);
  ctx.restore()}
 function drawMLSec(ctx){
  if(!MLF.on||!MLF.prob||!S.sec)return;
@@ -4039,6 +4176,7 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
    window.ATTRGPU=c}
   if(_tok.includes('rgt')&&!_tok.includes('attrgpu')){const c={};
    try{
+    for(let w=0;w<100&&!(window.SVML&&SVML.glKit);w++)await new Promise(r=>setTimeout(r,50));
     const nx=S.sec.nx,ns=S.segy.ns,data=S.sec.data;
     const t0=performance.now();
     const R=grgtCompute(data,nx,ns,null,{lam:1,am:8,iters:150,tol:1e-7});
@@ -4062,6 +4200,45 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
    window.RGT=c;
    if(!c.err){const nx=S.sec.nx,ns=S.segy.ns;const R=grgtCompute(S.sec.data,nx,ns,null,{});
     RGTS.rgt=R.rgt;RGTS.nx=nx;RGTS.ns=ns;RGTS.key=rgtKey();RGTS.on=true;RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;draw()}}
+  if(_tok.includes('wheeler')){const c={};
+   try{
+    for(let w=0;w<100&&!(window.SVML&&SVML.glKit);w++)await new Promise(r=>setTimeout(r,50));
+    const nx=S.sec.nx,ns=S.segy.ns,data=S.sec.data;
+    const t0=performance.now();
+    if(!(RGTS.rgt&&RGTS.key===rgtKey())){const R=grgtCompute(data,nx,ns,null,{});
+     RGTS.rgt=R.rgt;RGTS.nx=nx;RGTS.ns=ns;RGTS.key=rgtKey();RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res}
+    const W=wheelerCompute(data,RGTS.rgt,nx,ns);
+    c.ms=Math.round(performance.now()-t0);c.engine=WHEEL.lastEngine;const eng0=WHEEL.lastEngine;
+    c.gapCells=W.gap.reduce((a,b)=>a+b,0);
+    c.rgtRange=[+W.rmin.toFixed(1),+W.rmax.toFixed(1)];
+    /* GPU-vs-CPU flatten agreement */
+    const U=wheelerCpu(data,RGTS.rgt,nx,ns);
+    let mx=0,gd=0;for(let i=0;i<W.flat.length;i++){const d=Math.abs(W.flat[i]-U.flat[i]);if(d>mx)mx=d;if(W.gap[i]!==U.gap[i])gd++}
+    c.gcpu={maxDiff:+mx.toExponential(2),rel:+(mx/(clipOf(data)||1)).toExponential(2),gapDiff:gd};
+    /* flatness metric: mean |adjacent-trace correlation| before vs after */
+    const corr=D=>{let acc=0,n=0;
+     for(let x=0;x<nx-1;x++){let ab=0,aa=0,bb=0;
+      for(let y=0;y<ns;y++){const a=D[x*ns+y],b=D[(x+1)*ns+y];ab+=a*b;aa+=a*a;bb+=b*b}
+      if(aa>0&&bb>0){acc+=ab/Math.sqrt(aa*bb);n++}}
+     return acc/n};
+    c.corrBefore=+corr(data).toFixed(4);c.corrAfter=+corr(W.flat).toFixed(4);
+    /* ground truth: demo generator layers. Current inline i=S.k; trace x = crossline j */
+    const layers=[40,75,110,150,185,215],i=S.k;c.layers=[];
+    for(let L=0;L<layers.length;L++){
+     const ts=[],rs=[];
+     for(let j=0;j<nx;j++){
+      const dip=0.18*j-0.12*i+6*Math.sin(j/14+L)+(L%2?4:-3)*Math.cos(i/11);
+      const fp=0.55*j+0.35*i,thr=fp>38?9:0;
+      const t=Math.round(layers[L]+dip*0.6+thr);
+      if(t<0||t>=ns)continue;
+      ts.push(t);rs.push(RGTS.rgt[j*ns+t])}
+     if(ts.length>4){
+      const sd=a=>{const m=a.reduce((x,y)=>x+y,0)/a.length;return Math.sqrt(a.reduce((x,y)=>x+(y-m)*(y-m),0)/a.length)};
+      c.layers.push({L,n:ts.length,stdT:+sd(ts).toFixed(2),stdRGT:+sd(rs).toFixed(2)})}}
+    WHL.flat=W.flat;WHL.gap=W.gap;WHL.nx=nx;WHL.ns=ns;WHL.key=rgtKey();
+    WHL.engine=eng0;WHL.gapCells=c.gapCells;wheelerImage();WHL.on=true;RGTS.on=false;draw();
+   }catch(e){c.err=e.message}
+   window.WHLTEST=c}
   if(_tok.includes('mztest'))
   if(_tok.includes('mztest')){const c={};await ensureAff();
     addItem('horizon');const it=S.items[S.sel];it.name='MZ1';
