@@ -382,7 +382,7 @@ async function loadFileCore(file){
     S.type='il';S.k=sg.is3d?S.ilK:0;
     if(!sg.is3d)S.vmode='sec';
     S.items=[];S.sel=-1;S.undo=[];
-    S.ilK=Math.floor(sg.nIL/2);S.xlK=Math.floor(sg.nXL/2);S.slice=null;S.tex={};S.gridCache=null;
+    S.ilK=Math.floor(sg.nIL/2);S.xlK=Math.floor(sg.nXL/2);if(sg.is3d)S.k=S.ilK;S.slice=null;S.tex={};S.gridCache=null;
     S.tms=Math.round(sg.ns*sg.dt*0.4/sg.dt)*sg.dt;
     restoreAuto();
     updateInfo();updateControls();
@@ -2114,7 +2114,7 @@ async function projBuild(){projStash();
   const ents=[];
   for(const d of PROJ.datasets){const path='data/'+d.id+'_'+projSafe(d.file.name);
     man.datasets.push({id:d.id,type:d.type,name:d.name,file:path,origName:d.file.name,size:d.file.size,dims:d.dims,ns:d.ns,dt:d.dt,state:d.state,crs:d.crs||null});
-    ents.push({name:path,blob:d.file});
+    ents.push({name:path,blob:d.file.virtual?await d.file.toBlob():d.file});
     if(d.type==='shape'){const me=man.datasets[man.datasets.length-1];me.extra={};for(const k of ['dbf','prj']){if(d.extra&&d.extra[k]){const p2='data/'+d.id+'_'+projSafe(d.extra[k].name);me.extra[k]=p2;ents.push({name:p2,blob:d.extra[k]})}}}}
   ents.unshift({name:'project.json',blob:new Blob([JSON.stringify(man,null,1)],{type:'application/json'})});
   return {blob:await zipBuild(ents),man}}
@@ -2123,9 +2123,12 @@ async function projLoadBlob(blob){
   const man=JSON.parse(await z['project.json'].text());
   if(man.format!=='seismic-viewer-project')throw new Error('Unknown project format');
   if(man.version>1)throw new Error('Project was saved by a newer version');
+  PROJ.gp=null;
+  return projLoadFromManifest(man,z)}
+async function projLoadFromManifest(man,z){
   PROJ.datasets=[];PROJ.active=null;PROJ.nid=1;PROJ.name=man.name||'Untitled project';PROJ.crs=(man.crs&&typeof man.crs==='object')?man.crs:{kind:'none'};
   for(const m of man.datasets){const b=z[m.file];if(!b)throw new Error('Missing data file: '+m.file);
-    PROJ.datasets.push({id:m.id,type:m.type,name:m.name,file:new File([b],m.origName||m.id+'.sgy'),state:m.state||null,crs:m.crs||null,dims:m.dims,ns:m.ns,dt:m.dt});
+    PROJ.datasets.push({id:m.id,type:m.type,name:m.name,file:b.virtual?b:new File([b],m.origName||m.id+'.sgy'),state:m.state||null,crs:m.crs||null,dims:m.dims,ns:m.ns,dt:m.dt});
     if(m.type==='shape'){const dd=PROJ.datasets[PROJ.datasets.length-1];dd.extra={dbf:null,prj:null};for(const k of ['dbf','prj'])if(m.extra&&m.extra[k]&&z[m.extra[k]])dd.extra[k]=new File([z[m.extra[k]]],m.extra[k].split('/').pop());
       dd.sh=shpParse(await b.arrayBuffer());dd.db=dd.extra.dbf?dbfParse(await dd.extra.dbf.arrayBuffer()):null;dd.wkt=dd.extra.prj?await dd.extra.prj.text():'';dd.crs=m.crs||{kind:'none'};dd.dims=shapeInfo(dd)}
     if(m.type==='well'){const dd=PROJ.datasets[PROJ.datasets.length-1];dd.w=parseLAS(await b.text());dd.dims=wellInfoText(dd.w);wellRecompute(dd)}
@@ -2180,7 +2183,7 @@ async function exportBuild(){
     const crs=projEffCrs(d),cl=crsLabel(crs),wkt=crsWkt(crs);
     if(d.type==='seismic3d'||d.type==='seismic2d'){
       const sg=await expSeg(d);nSeis++;
-      const sp='seismic/'+safe(d.file.name);add(sp,d.file);
+      const sp='seismic/'+safe(d.file.name);add(sp,d.file.virtual?await d.file.toBlob():d.file);
       R.push({f:sp,fmt:'SEG-Y (original file bytes, unchanged)',crs:'X/Y in trace headers (bytes 73/77, scalar byte 71) are in: '+cl+' (as set in this project; the file itself does not state a CRS)',note:(sg.is3d?'3D, '+sg.nIL+' inlines x '+sg.nXL+' crosslines, inline byte '+sg.byteIL+', crossline byte '+sg.byteXL:'2D line, '+sg.n+' traces, position from '+sg.xlSrc)+', '+sg.ns+' samples, '+sg.dt+' ms',imp:'Import as SEG-Y seismic. In the import dialog check the inline/crossline (or CDP) byte positions and the X/Y bytes match the note.'});
       const items=(d.state&&d.state.items)||(S.segy&&S.segy.file===d.file?stateObj().items:[]);
       for(const it of items){if(!it.points||!it.points.length)continue;
@@ -2853,6 +2856,7 @@ window.SV=(function(){
 (function(){const b=document.getElementById('qiBtn');if(b)b.onclick=()=>{if(window.QI&&window.QI.open)window.QI.open();else alert('The QI module is not loaded.')}})();
 </script>
 <script src="qi.js" onerror="void 0"></script>
+<script src="geoproj-io.js" onerror="void 0"></script>
 </body>
 </html>
 
