@@ -250,6 +250,7 @@ void main(){
  o=texelFetch(inT,ivec2(px*cellI.x+lx/k,cg*planeI+py*cellI.y+ly/k),0);}
 `;
 function gpuInfo(){if(_gpuOk===null)try{_gpuInit()}catch(e){_gpuOk={ok:false,reason:String(e&&e.message||e)}}return _gpuOk}
+function glKit(){if(!gpuInfo().ok)return null;return {gl:_gl,maxTex:_gpuOk.maxTex,prog:_prog,tex:_tex,drawTo:_drawTo,U:_U}}
 function _gpuInit(){
  _gpuOk={ok:false};
  const cv=document.createElement('canvas');
@@ -357,6 +358,6 @@ async function gpuSection(model,sec,sec2,nx,ns,cb,tok){
  for(let i=0;i<out.length;i++)out[i]/=cnt[i]||1;
  if(cb)cb(1);
  return out}
-return {parse,run2d,runSection,mismatch4,b64f32,trackLearned,fitTracker,trkPrep,gpuInfo,
+return {parse,run2d,runSection,mismatch4,b64f32,trackLearned,fitTracker,trkPrep,gpuInfo,glKit,
  get lastEngine(){return lastEngine},get lastGpuError(){return lastGpuErr},
  set gpuOff(v){_gpuOff=!!v},get gpuOff(){return _gpuOff}}})();
