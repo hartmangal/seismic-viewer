@@ -132,6 +132,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <h2 id="t_interp"></h2>
     <div class="row"><button id="addH"></button><button id="addF"></button></div>
     <div id="items" style="margin-top:6px"></div>
+    <div id="faultPanel" hidden style="margin-top:6px;border:1px solid #333c46;border-radius:6px;padding:6px"></div>
   </section>
   <section id="panelVel">
     <h2>Velocity and depth</h2>
@@ -371,7 +372,7 @@ async function loadFileCore(file){
     status(T('reading'));
     const sg=new Segy(file);
     await sg.init(+$('byteIL').value,+$('byteXL').value);
-    S.segy=sg;S.fileKey='seis:'+file.name+':'+file.size;
+    S.segy=sg;S.fileKey='seis:'+file.name+':'+file.size;try{sg.aff=await segAff(sg)}catch(e){sg.aff=null}
     S.type=sg.is3d?'il':'il';S.k=Math.floor((sg.is3d?sg.nIL:1)/2);
     if(!sg.is3d)S.k=0;
     S.type='il';S.k=sg.is3d?S.ilK:0;
@@ -783,6 +784,90 @@ function idwGrid(P,nIL,nXL,gx,gy,maxd){
           for(const q of L){const da=q.a-a,db=q.b-b,d2=da*da+db*db;const w=1/((d2+1)*(d2+1));sw+=w;st+=w*q.t}}}
       const t=st/sw;v[j*gx+i]=t;if(t<mn)mn=t;if(t>mx)mx=t}}
   return {v,mn,mx}}
+/* ---------- Fault interpretation: stick list, plane fit with bootstrap uncertainty, map trace, 3D mesh ---------- */
+async function ensureAff(){if(S.segy&&S.segy.aff===undefined)S.segy.aff=await segAff(S.segy)}
+async function segAff(sg){
+  if(!sg.is3d)return null;
+  const q=await sg.outline();const n=sg.nIL,m=sg.nXL;
+  if(q&&q.length===4&&!(q[0][0]===0&&q[0][1]===0)){const p0=q[0],pB=q[1],pA=q[3];/* outline order: (0,0),(0,m-1),(n-1,m-1),(n-1,0) */
+    const dB=[(pB[0]-p0[0])/Math.max(1,m-1),(pB[1]-p0[1])/Math.max(1,m-1)],dA=[(pA[0]-p0[0])/Math.max(1,n-1),(pA[1]-p0[1])/Math.max(1,n-1)];
+    return {x0:p0[0],y0:p0[1],dA,dB,src:'trace headers (bytes 73/77)'}}
+  const bi=+($('binIL')||{}).value,bx=+($('binXL')||{}).value;
+  if(bi>0&&bx>0)return {x0:0,y0:0,dA:[0,bi],dB:[bx,0],src:'bin sizes typed in the Velocity panel, grid axes (inline = north, crossline = east); azimuths are relative to the grid'};
+  return null}
+function aff2xy(af,a,b){return [af.x0+a*af.dA[0]+b*af.dB[0],af.y0+a*af.dA[1]+b*af.dB[1]]}
+function aff2ab(af,x,y){const det=af.dA[0]*af.dB[1]-af.dA[1]*af.dB[0],ex=x-af.x0,ey=y-af.y0;return [(ex*af.dB[1]-ey*af.dB[0])/det,(af.dA[0]*ey-af.dA[1]*ex)/det]}
+function eig3(C){ /* Jacobi for symmetric 3x3: returns {vals, vecs(columns)} */
+  const A=C.map(r=>r.slice()),V=[[1,0,0],[0,1,0],[0,0,1]];
+  for(let it=0;it<30;it++){let p=0,q=1,mx=Math.abs(A[0][1]);if(Math.abs(A[0][2])>mx){p=0;q=2;mx=Math.abs(A[0][2])}if(Math.abs(A[1][2])>mx){p=1;q=2;mx=Math.abs(A[1][2])}if(mx<1e-14)break;
+    const th=0.5*Math.atan2(2*A[p][q],A[q][q]-A[p][p]),c=Math.cos(th),s=Math.sin(th);
+    for(let k=0;k<3;k++){const kp=A[k][p],kq=A[k][q];A[k][p]=c*kp-s*kq;A[k][q]=s*kp+c*kq}
+    for(let k=0;k<3;k++){const pk=A[p][k],qk=A[q][k];A[p][k]=c*pk-s*qk;A[q][k]=s*pk+c*qk}
+    for(let k=0;k<3;k++){const kp=V[k][p],kq=V[k][q];V[k][p]=c*kp-s*kq;V[k][q]=s*kp+c*kq}}
+  const vals=[A[0][0],A[1][1],A[2][2]],ord=[0,1,2].sort((i,j)=>vals[i]-vals[j]);
+  return {vals:ord.map(i=>vals[i]),vecs:ord.map(i=>[V[0][i],V[1][i],V[2][i]])}}
+function planeOf(P){ /* P:[[x,y,z]] -> {n(unit, nz>=0), c, rms, lam, dip, dipDir, strike} */
+  const N=P.length,c=[0,0,0];for(const p of P)for(let k=0;k<3;k++)c[k]+=p[k]/N;
+  const C=[[0,0,0],[0,0,0],[0,0,0]];for(const p of P){const d=[p[0]-c[0],p[1]-c[1],p[2]-c[2]];for(let i=0;i<3;i++)for(let j=0;j<3;j++)C[i][j]+=d[i]*d[j]/N}
+  const e=eig3(C);let n=e.vecs[0].slice();if(n[2]<0)n=n.map(v=>-v);
+  const dip=Math.acos(Math.min(1,Math.abs(n[2])))*180/Math.PI;let dd=Math.atan2(-n[0],-n[1])*180/Math.PI;dd=(dd+360)%360;
+  return {n,c,rms:Math.sqrt(Math.max(0,e.vals[0])),lam:e.vals,dip,dipDir:dd,strike:(dd+270)%360}}
+function faultSticksFull(it){const g={};for(const p of it.points)(g[p.stick]=g[p.stick]||[]).push(p);return g}
+function faultOrder(it){ /* stick ids ordered along the main direction of the stick centres (index space) */
+  const g=faultSticksFull(it),ks=Object.keys(g);if(ks.length<3)return ks.sort((a,b)=>a-b);
+  const cs=ks.map(k=>{let a=0,b=0;for(const p of g[k]){const q=ptIdx(p);a+=q.a;b+=q.b}return [a/g[k].length,b/g[k].length]});
+  const ma=cs.reduce((s,c)=>s+c[0],0)/cs.length,mb=cs.reduce((s,c)=>s+c[1],0)/cs.length;let saa=0,sbb=0,sab=0;for(const c of cs){saa+=(c[0]-ma)**2;sbb+=(c[1]-mb)**2;sab+=(c[0]-ma)*(c[1]-mb)}
+  const th=0.5*Math.atan2(2*sab,saa-sbb),da=Math.cos(th),db=Math.sin(th);
+  return ks.map((k,i)=>[k,(cs[i][0]-ma)*da+(cs[i][1]-mb)*db]).sort((x,y)=>x[1]-y[1]).map(x=>x[0])}
+/* fit one fault item. Needs map geometry (3D). Depth = V*TWT/2000 only if a velocity is given. */
+function faultFit(it){
+  const s=S.segy,af=s&&s.aff,V=+it.faultV||0,out={ok:false,n:it.points.length,sticks:Object.keys(faultSticksFull(it)).length};
+  if(!s||!s.is3d){out.note='Plane fit needs a 3D cube (2D lines: sticks only).';return out}
+  if(!af){out.note='No map geometry: trace headers have no X/Y and no bin sizes are typed in the Velocity panel.';return out}
+  if(it.points.length<4||out.sticks<2){out.note='Pick at least 2 sticks (4 points) on different lines.';return out}
+  const lines=new Set(it.points.map(p=>p.il+'/'+p.xl));
+  const dom=V>0?(V/2000):0.5; /* metres of "z" per ms of TWT: real depth if velocity given, else a placeholder only used for strike */
+  const P=it.points.map(p=>{const q=ptIdx(p),xy=aff2xy(af,q.a,q.b);return [xy[0],xy[1],p.t*dom]});
+  const il=new Set(it.points.map(p=>p.il)),xl=new Set(it.points.map(p=>p.xl));
+  if(il.size===1||xl.size===1){out.note='All points lie in one inline or one crossline, so the plane is just that section. Pick sticks on at least two different lines.';return out}
+  const f=planeOf(P);out.ok=true;out.strike=f.strike;out.dipDir=f.dipDir;out.dip=f.dip;out.rms=f.rms;out.c=f.c;out.n=P.length;out.hasV=V>0;out.planarity=f.lam[1]>1e-9?f.lam[0]/f.lam[1]:0;
+  out.aff=af;
+  /* bootstrap, fixed seed */
+  let seed=12345;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};const dips=[],str=[];
+  for(let b=0;b<200;b++){const Q=[];for(let i=0;i<P.length;i++)Q.push(P[Math.floor(rnd()*P.length)]);const r=planeOf(Q);dips.push(r.dip);str.push(r.strike)}
+  const sd=a=>{const m=a.reduce((x,y)=>x+y,0)/a.length;return Math.sqrt(a.reduce((x,y)=>x+(y-m)**2,0)/(a.length-1))};
+  const ref=f.strike,sa=str.map(v=>{let d=((v-ref+540)%360)-180;return d});/* strike is axial (mod 180) */
+  const sa2=str.map(v=>{let d=(v-ref)%180;if(d>90)d-=180;if(d<-90)d+=180;return d});
+  out.dipSd=sd(dips);out.strikeSd=sd(sa2);
+  if(f.lam[1]<1e-6*Math.max(1,f.lam[2]))out.note='Points are almost on one line: plane poorly defined.';
+  return out}
+function faultText(fit,it){
+  if(!fit.ok)return fit.note||'';
+  const st=fit.strike%180;
+  return 'Plane fit: '+fit.n+' points, '+fit.sticks+' sticks. Strike '+st.toFixed(0)+'/'+((st+180)%360).toFixed(0)+' deg ± '+fit.strikeSd.toFixed(1)+' (bootstrap sd)'+(fit.hasV?', dip '+fit.dip.toFixed(0)+' deg ± '+fit.dipSd.toFixed(1)+' toward '+fit.dipDir.toFixed(0)+' deg, RMS misfit '+fit.rms.toFixed(1)+' m (depth = velocity x TWT / 2, constant velocity '+it.faultV+' m/s)':'. Dip needs a velocity: enter it above (time-to-depth with one constant velocity).')+(fit.aff&&/relative/.test(fit.aff.src)?' Azimuths relative to the grid.':'')+(fit.note?' '+fit.note:'')}
+function faultPanel(){
+  const box=$('faultPanel');if(!box)return;box.innerHTML='';const it=S.items[S.sel];if(!it||it.kind!=='fault'){box.hidden=true;return}box.hidden=false;
+  const h=document.createElement('div');h.innerHTML='<b>Fault: '+it.name.replace(/</g,'&lt;')+'</b>';box.append(h);
+  const row=document.createElement('div');row.className='row';
+  const ns=document.createElement('button');ns.textContent='New stick';ns.title='Start a new stick here (otherwise a new stick starts when you change line)';ns.onclick=()=>{it.stick=(it.stick||0)+1;faultPanel()};
+  const lv=document.createElement('label');lv.textContent='Velocity m/s ';const vi=document.createElement('input');vi.type='number';vi.style.width='72px';vi.value=it.faultV||'';vi.title='Constant velocity for time-to-depth of the dip (optional)';vi.onchange=()=>{it.faultV=+vi.value||0;S.rev++;draw();faultPanel();autosave()};lv.append(vi);
+  row.append(ns,lv);box.append(row);
+  const g=faultSticksFull(it),ord=faultOrder(it);
+  for(const k of ord){const a=g[k],ts=a.map(p=>p.t),r=document.createElement('div');r.className='row';
+    const lines=[...new Set(a.map(p=>S.segy&&!S.segy.is3d?'pos '+p.xl:(p.xl===a[0].xl&&a.every(q=>q.xl===a[0].xl)?'XL '+a[0].xl:(a.every(q=>q.il===a[0].il)?'IL '+a[0].il:'mixed'))))][0];
+    const l=document.createElement('small');l.textContent='Stick '+k+': '+(lines||'')+', '+a.length+' pts, '+Math.min(...ts).toFixed(0)+' to '+Math.max(...ts).toFixed(0)+' ms';l.style.flex='1';
+    const d=document.createElement('button');d.textContent='✕';d.title='Delete this stick';d.setAttribute('aria-label','Delete stick '+k);d.onclick=()=>{it.points=it.points.filter(p=>String(p.stick)!==k);afterEdit();faultPanel()};
+    r.append(l,d);box.append(r)}
+  const fit=faultFit(it);it._fit=fit;const t=document.createElement('div');t.className='hint';t.textContent=faultText(fit,it);box.append(t)}
+function faultMapTrace(ctx,it,mX,mY,s){ /* straight trace of the fitted plane at the mean time of its picks, clipped to the cube */
+  const f=it._fit;if(!f||!f.ok)return;const af=f.aff;const sr=f.strike*Math.PI/180,dx=Math.sin(sr),dy=Math.cos(sr);
+  const ab=(t)=>aff2ab(af,f.c[0]+dx*t,f.c[1]+dy*t);const pts=[];let tl=-1e6,th=1e6;
+  const a0=ab(0),a1=ab(1),da=a1[0]-a0[0],db=a1[1]-a0[1];
+  const clip=(p,d,lo,hi)=>{if(Math.abs(d)<1e-12){if(p<lo||p>hi){tl=1;th=0}return}let t1=(lo-p)/d,t2=(hi-p)/d;if(t1>t2)[t1,t2]=[t2,t1];tl=Math.max(tl,t1);th=Math.min(th,t2)};
+  clip(a0[0],da,0,s.nIL-1);clip(a0[1],db,0,s.nXL-1);if(tl>=th)return;
+  const p1=ab(tl),p2=ab(th);ctx.beginPath();ctx.moveTo(mX(p1[1]),mY(p1[0]));ctx.lineTo(mX(p2[1]),mY(p2[0]));ctx.setLineDash([3,3]);ctx.lineWidth=4.5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=2;ctx.strokeStyle='#fff';ctx.stroke();ctx.setLineDash([]);
+  const st=f.strike%180;ctx.font='bold 11px system-ui';ctx.textAlign='left';const l='fit '+st.toFixed(0)+'/'+((st+180)%360).toFixed(0)+(f.hasV?', dip '+f.dip.toFixed(0):'');ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(l,mX(p2[1])+6,mY(p2[0])+14);ctx.fillStyle='#fff';ctx.fillText(l,mX(p2[1])+6,mY(p2[0])+14)}
+
 /* horizon gridding (inverse distance weighting, local) */
 function gridHorizon(it,gx,gy){
   const s=S.segy;const key=it.id+':'+S.rev+':'+gx+'x'+gy;
@@ -863,6 +948,7 @@ function drawMap(){
     else{const st=faultSticks(it);
       if(st.length>1){ctx.beginPath();st.forEach((q,i)=>ctx[i?'lineTo':'moveTo'](mX(q.b),mY(q.a)));ctx.setLineDash([9,6]);ctx.lineWidth=5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=2.5;ctx.strokeStyle=it.color;ctx.stroke();ctx.setLineDash([])}
       for(const q of st)marker(ctx,it.marker,mX(q.b),mY(q.a),5.5,it.color,true);
+      if(S.sel>=0&&S.items[S.sel]===it){it._fit=faultFit(it);faultMapTrace(ctx,it,mX,mY,s)}
       if(st.length){ctx.font='bold 12px system-ui';ctx.textAlign='left';const l='F: '+it.name;ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(l,mX(st[0].b)+9,mY(st[0].a)-8);ctx.fillStyle='#fff';ctx.fillText(l,mX(st[0].b)+9,mY(st[0].a)-8)}}}
   // current inline / crossline
   ctx.font='bold 12px system-ui';
@@ -1024,7 +1110,10 @@ function draw3D(){
   for(const it of S.items){if(it.visible===false)continue;
     const pts=it.points.filter(p=>it.kind==='fault'||p.il===ilNum(S.ilK)||p.xl===xlNum(S.xlK)).map(p=>{const q=ptIdx(p);return {p,x:P(U(fxI(q.b)),V(fyI(q.a)),Z(ftI(p.t/s.dt)))}});
     if(it.kind==='fault'){const g={};for(const o of pts)(g[o.p.stick]=g[o.p.stick]||[]).push(o);
-      for(const k in g){const a=g[k];if(a.length>1){ctx.beginPath();a.forEach((o,i)=>ctx[i?'lineTo':'moveTo'](o.x[0],o.x[1]));ctx.setLineDash([8,5]);ctx.lineWidth=5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=2.5;ctx.strokeStyle=it.color;ctx.stroke();ctx.setLineDash([])}}}
+      for(const k in g){const a=g[k];if(a.length>1){ctx.beginPath();a.forEach((o,i)=>ctx[i?'lineTo':'moveTo'](o.x[0],o.x[1]));ctx.setLineDash([8,5]);ctx.lineWidth=5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=2.5;ctx.strokeStyle=it.color;ctx.stroke();ctx.setLineDash([])}}
+      /* mesh: adjacent sticks (ordered along strike) joined at 6 matching depths, thin dotted lines */
+      const ord=faultOrder(it),rs=ord.map(k=>{const a=(g[k]||[]).slice().sort((u,v)=>u.p.t-v.p.t);if(a.length<2)return null;return Array.from({length:6},(_,i)=>{const f=i/5*(a.length-1),j=Math.floor(f),w=f-j,b=a[Math.min(a.length-1,j+1)];return [a[j].x[0]*(1-w)+b.x[0]*w,a[j].x[1]*(1-w)+b.x[1]*w]})});
+      ctx.lineWidth=1.2;ctx.strokeStyle=it.color;ctx.setLineDash([2,3]);for(let i=0;i+1<rs.length;i++){const A=rs[i],B=rs[i+1];if(!A||!B)continue;ctx.beginPath();for(let q=0;q<6;q++){ctx.moveTo(A[q][0],A[q][1]);ctx.lineTo(B[q][0],B[q][1])}ctx.stroke()}ctx.setLineDash([])}
     const r=it.kind==='fault'?4.5:3.2;
     for(const o of pts)marker(ctx,it.marker,o.x[0],o.x[1],r,it.color,false);
     if(pts.length){const o=pts.reduce((a,b)=>b.x[1]<a.x[1]?b:a);const l=(it.kind==='fault'?'F: ':'H: ')+it.name;ctx.textAlign='left';ctx.lineWidth=4;ctx.strokeStyle='#000';ctx.strokeText(l,o.x[0]+8,o.x[1]-8);ctx.fillStyle='#fff';ctx.fillText(l,o.x[0]+8,o.x[1]-8)}}
@@ -1169,14 +1258,15 @@ function renderItems(){
     const wrap=document.createElement('div');wrap.append(d);
     const k2=document.createElement('div');k2.className='hint';k2.style.paddingInlineStart='26px';k2.textContent=kind.textContent;wrap.append(k2);
     box.append(wrap)});
+  faultPanel();
 }
 
 /* ---------- save / export ---------- */
 function stateObj(){return {version:1,file:S.segy?{name:S.segy.file.name,size:S.segy.file.size,dt_ms:S.segy.dt}:null,
-  items:S.items.map(i=>({kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points}))}}
+  items:S.items.map(i=>({kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points,faultV:i.faultV||0}))}}
 function autosave(){if(!S.fileKey)return;try{localStorage.setItem(S.fileKey,JSON.stringify(stateObj()))}catch(e){}}
 function restoreAuto(){try{const j=localStorage.getItem(S.fileKey);if(j)applyState(JSON.parse(j))}catch(e){}}
-function applyState(o){S.rev++;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],stick:0}));S.sel=S.items.length?0:-1;renderItems()}
+function applyState(o){S.rev++;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));S.sel=S.items.length?0:-1;renderItems()}
 function download(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 function csv(){
   const rows=['kind,name,stick,inline,crossline,twt_ms'];
@@ -2349,10 +2439,21 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     for(let q=0;q<n2/2000;q++){const b=new ArrayBuffer(2000*t2),dv=new DataView(b);for(let k=0;k<2000;k++){const o=k*t2,n=q*2000+k;dv.setInt32(o+20,5000+n);dv.setInt16(o+70,1);dv.setInt32(o+72,500000+10*n);dv.setInt32(o+76,3000000+5*n)}p2.push(b)}
     const f2=new File(p2,'perf_generated_2d.sgy');c.mb2d=Math.round(f2.size/1e6);t0=performance.now();const s2=new Segy(f2);await s2.init(189,193);c.init2dMs=Math.round(performance.now()-t0);c.src2d=s2.xlSrc;c.n2d=s2.n;c.xl0=s2.xl0;
     window.PERFCHK=c}
+  if(_tok.includes('faulttest')){const c={};await ensureAff();
+    const S0=40,DIP=60,dd=(S0+90)*Math.PI/180,dp=DIP*Math.PI/180,n=[-Math.sin(dd)*Math.sin(dp),-Math.cos(dd)*Math.sin(dp),Math.cos(dp)];
+    const cx=700000+25*45,cy=3550000+25*30,cz=500;S.items=[];S.sel=-1;addItem('horizon');addItem('fault');const ft=S.items[S.sel];ft.faultV=2000;
+    let stick=0;for(const i of [12,22,32,42,52]){stick++;for(let z=300;z<=700;z+=50){const y=3550000+25*i,x=cx-(n[1]*(y-cy)+n[2]*(z-cz))/n[0],j=Math.round((x-700000)/25);if(j<0||j>89)continue;ft.points.push({il:100+i,xl:300+j,t:z,stick})}}
+    const f=faultFit(ft);c.gen={strike:S0,dip:DIP,npts:ft.points.length};c.fit={ok:f.ok,strike:+(f.strike%180).toFixed(2),dip:+f.dip.toFixed(2),dipDir:+f.dipDir.toFixed(1),dipSd:+f.dipSd.toFixed(2),strikeSd:+f.strikeSd.toFixed(2),rms:+f.rms.toFixed(2)};
+    // vertical fault of the demo cube: 0.55 j + 0.35 i = 38
+    addItem('fault');const f2=S.items[S.sel];f2.faultV=2000;stick=0;for(const i of [8,16,24,32,40]){stick++;const j=Math.round((38-0.35*i)/0.55);for(let z=100;z<=800;z+=100)f2.points.push({il:100+i,xl:300+j,t:z,stick})}
+    const g2=faultFit(f2);c.demoFault={expectStrike:+(((Math.atan2(-0.35,0.55)*180/Math.PI)+180)%180).toFixed(1),strike:+(g2.strike%180).toFixed(1),dip:+g2.dip.toFixed(1),rms:+g2.rms.toFixed(1)};
+    // collinear / single line warnings
+    addItem('fault');const f3=S.items[S.sel];for(let z=100;z<400;z+=100)f3.points.push({il:130,xl:340,t:z,stick:1});f3.points.push({il:130,xl:350,t:200,stick:2});c.single=faultFit(f3).note;
+    S.sel=S.items.indexOf(ft);renderItems();c.panel=$('faultPanel').innerText.slice(0,300);
+    c.noV=(()=>{ft.faultV=0;const r=faultFit(ft);const t=faultText(r,ft);ft.faultV=2000;return t.slice(0,160)})();
+    window.FLTCHK=c;if(_tok.includes('flt3d')){setView('3d');await ensure3D();draw()}else if(_tok.includes('fltmap')){setView('map');S.bg='hor';draw()}}
   document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'')+(window.SHPCHK?' '+JSON.stringify(window.SHPCHK):'');
 })();
 </script>
 </body>
 </html>
-
-    
