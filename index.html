@@ -1897,14 +1897,59 @@ function tieCompute(w,dev,kb,P){
   const Zf=new Float64Array(nf),Vf=new Float64Array(nf);let j=0;
   for(let k=0;k<nf;k++){const t=t0+k*fine;while(j<n-2&&twt[j+1]<t)j++;const a=twt[j],b=twt[j+1],f=b>a?Math.min(1,Math.max(0,(t-a)/(b-a))):0;const vv=v[j]+(v[j+1]-v[j])*f;Vf[k]=vv;Zf[k]=vv*(rho?rho[j]+(rho[j+1]-rho[j])*f:2300)}
   const rf=new Float64Array(nf);for(let k=0;k<nf-1;k++)rf[k]=(Zf[k+1]-Zf[k])/(Zf[k+1]+Zf[k]);
-  const w0=ricker(P.fpeak,fine,160),hw=(w0.length-1)/2,sf=new Float64Array(nf);
+  const w0=P.wav?wavFine(P.wav,fine):ricker(P.fpeak,fine,160),hw=(w0.length-1)/2,sf=new Float64Array(nf);
   for(let k=0;k<nf;k++){if(rf[k]===0)continue;for(let q=-hw;q<=hw;q++){const m=k+q;if(m>=0&&m<nf)sf[m]+=rf[k]*w0[q+hw]}}
-  if(P.polarity<0)for(let k=0;k<nf;k++)sf[k]*=-1;
+  if(P.polarity<0&&!(P.wav&&P.wav.noPol))for(let k=0;k<nf;k++)sf[k]*=-1;
   // decimate to dtms grid, time = multiples of dtms
   const step=Math.round(P.dtms/fine),tA=Math.ceil(t0/P.dtms)*P.dtms,out=[],tt=[];
   for(let t=tA;t<=t0+(nf-1)*fine+1e-9;t+=P.dtms){const k=Math.round((t-t0)/fine);if(k<nf){out.push(sf[k]);tt.push(t)}}
   const rr=[],zz=[],vv2=[];const hb=Math.round(P.dtms/fine/2);for(let t=tA;t<=t0+(nf-1)*fine+1e-9;t+=P.dtms){const k=Math.round((t-t0)/fine);if(k<nf){let acc=0;for(let m=Math.max(0,k-hb+1);m<=Math.min(nf-1,k+hb);m++)acc+=rf[m];rr.push(acc);zz.push(Zf[k]);vv2.push(Vf[k])}}
   return {t:tt,syn:out,refl:rr,Z:zz,V:vv2,wavelet:w0,wdt:fine,twtLog:twt,tvdLog:tvd,mdm,usedCS,vmeanInfo:{vmin:Math.min(...v),vmax:Math.max(...v)},sonUnitKind:sk}}
+/* ---------- wavelet extraction (statistical + well-tie) ---------- */
+function fftC(re,im,inv){const n=re.length;for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){let x=re[i];re[i]=re[j];re[j]=x;x=im[i];im[i]=im[j];im[j]=x}}
+  for(let len=2;len<=n;len<<=1){const ang=2*Math.PI/len*(inv?1:-1),wr=Math.cos(ang),wi=Math.sin(ang);for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let j=0;j<len/2;j++){const a=i+j,b=a+len/2,xr=re[b]*cr-im[b]*ci,xi=re[b]*ci+im[b]*cr;re[b]=re[a]-xr;im[b]=im[a]-xi;re[a]+=xr;im[a]+=xi;const q=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=q}}}
+  if(inv)for(let i=0;i<n;i++){re[i]/=n;im[i]/=n}}
+function wavIdx(tt,tA,tB){const ix=[];for(let i=0;i<tt.length;i++)if(tt[i]>=tA&&tt[i]<=tB)ix.push(i);return ix}
+function hannAt(k,n){return 0.5-0.5*Math.cos(2*Math.PI*(k+0.5)/n)}
+function wavExtract(re,nf,dt,lenms,minph){const hw=Math.max(2,Math.round(lenms/dt/2)),w=new Float64Array(2*hw+1);
+  for(let q=-hw;q<=hw;q++){let tp;if(minph)tp=q<0?0:0.5+0.5*Math.cos(Math.PI*q/hw);else tp=0.5+0.5*Math.cos(Math.PI*q/(hw+1));w[q+hw]=re[(q+nf)%nf]*tp}return w}
+/* Statistical wavelet: average amplitude spectrum of the seismic in the window, phase set by choice.
+   Phase rotation theta: W(f)=A(f)*exp(-i*theta*sgn f), 0 = zero phase, +-90 = antisymmetric. */
+function statWavelet(trs,dt,tt,tA,tB,lenms,mode,deg){
+  const ix=wavIdx(tt,tA,tB),n=ix.length;if(n<16)throw new Error('Window too short for a wavelet estimate (needs at least 16 samples)');
+  let nf=1;while(nf<4*n)nf<<=1;const P=new Float64Array(nf/2+1);
+  for(const tr of trs){const re=new Float64Array(nf),im=new Float64Array(nf);for(let k=0;k<n;k++)re[k]=tr[ix[k]]*hannAt(k,n);fftC(re,im,false);for(let k=0;k<=nf/2;k++)P[k]+=re[k]*re[k]+im[k]*im[k]}
+  const hs=Math.max(2,Math.round(nf/n)),Ps=new Float64Array(P.length);
+  for(let k=0;k<P.length;k++){let s=0,c=0;for(let j=Math.max(0,k-hs);j<=Math.min(P.length-1,k+hs);j++){s+=P[j];c++}Ps[k]=s/c}
+  let mx=0;const A=new Float64Array(P.length);for(let k=0;k<P.length;k++){A[k]=Math.sqrt(Ps[k]);if(A[k]>mx)mx=A[k]}for(let k=0;k<A.length;k++)A[k]=Math.max(A[k],1e-3*mx);
+  const ph=new Float64Array(P.length);
+  if(mode==='const'){const th=-deg*Math.PI/180;for(let k=1;k<nf/2;k++)ph[k]=th}
+  else if(mode==='min'){const re=new Float64Array(nf),im=new Float64Array(nf);for(let k=0;k<=nf/2;k++){re[k]=Math.log(A[k]);if(k>0&&k<nf/2)re[nf-k]=re[k]}
+    fftC(re,im,true);const c=new Float64Array(nf);c[0]=re[0];for(let k=1;k<nf/2;k++)c[k]=2*re[k];c[nf/2]=re[nf/2];
+    const r2=c,i2=new Float64Array(nf);fftC(r2,i2,false);for(let k=0;k<=nf/2;k++)ph[k]=i2[k]}
+  const re=new Float64Array(nf),im=new Float64Array(nf);
+  for(let k=0;k<=nf/2;k++){re[k]=A[k]*Math.cos(ph[k]);im[k]=A[k]*Math.sin(ph[k]);if(k>0&&k<nf/2){re[nf-k]=re[k];im[nf-k]=-im[k]}}
+  im[0]=0;im[nf/2]=0;fftC(re,im,true);
+  const w=wavExtract(re,nf,dt,lenms,mode==='min');let m=0;for(const v of w)if(Math.abs(v)>Math.abs(m))m=v;for(let i=0;i<w.length;i++)w[i]/=Math.abs(m)||1;
+  return {w,dt,nTraces:trs.length,nSamples:n}}
+function convCentered(r,w){const hw=(w.length-1)/2,o=new Float64Array(r.length);for(let k=0;k<r.length;k++){const a=r[k];if(!a)continue;for(let q=-hw;q<=hw;q++){const m=k+q;if(m>=0&&m<r.length)o[m]+=a*w[q+hw]}}return o}
+/* Well-tie wavelet: stabilised least-squares (frequency domain) wavelet w with seismic ~ refl * w inside the window. lam = water level as a fraction of mean power. */
+function wellWavelet(refl,seis,dt,tt,tA,tB,lenms,lam){
+  const ix=wavIdx(tt,tA,tB),n=ix.length;if(n<16)throw new Error('Window too short for a wavelet estimate (needs at least 16 samples)');
+  let nf=1;while(nf<4*n)nf<<=1;const rr=new Float64Array(nf),ri=new Float64Array(nf),sr=new Float64Array(nf),si=new Float64Array(nf);
+  for(let k=0;k<n;k++){const h=hannAt(k,n);rr[k]=refl[ix[k]]*h;sr[k]=seis[ix[k]]*h}
+  fftC(rr,ri,false);fftC(sr,si,false);let mp=0;for(let k=0;k<nf;k++)mp+=rr[k]*rr[k]+ri[k]*ri[k];mp/=nf;
+  const wr=new Float64Array(nf),wi=new Float64Array(nf);
+  for(let k=0;k<nf;k++){const den=rr[k]*rr[k]+ri[k]*ri[k]+lam*mp;wr[k]=(sr[k]*rr[k]+si[k]*ri[k])/den;wi[k]=(si[k]*rr[k]-sr[k]*ri[k])/den}
+  fftC(wr,wi,true);return {w:wavExtract(wr,nf,dt,lenms,false),dt,nSamples:n}}
+function wavStats(w,dt){let nf=1;while(nf<w.length*16)nf<<=1;const hw=(w.length-1)/2,re=new Float64Array(nf),im=new Float64Array(nf);
+  for(let q=-hw;q<=hw;q++)re[(q+nf)%nf]=w[q+hw];fftC(re,im,false);const A=[];let mx=0,km=0;
+  for(let k=0;k<=nf/2;k++){const a=Math.hypot(re[k],im[k]);A.push(a);if(a>mx){mx=a;km=k}}
+  let lo=km,hi=km;while(lo>0&&A[lo]>=mx/2)lo--;while(hi<nf/2&&A[hi]>=mx/2)hi++;
+  const fs=1000/dt/nf;let pk=0,pq=0;for(let i=0;i<w.length;i++)if(Math.abs(w[i])>Math.abs(pk)){pk=w[i];pq=i-hw}
+  return {dom:km*fs,f3lo:lo*fs,f3hi:hi*fs,phase:-Math.atan2(im[km],re[km])*180/Math.PI*(pk<0?1:1),peakLag:pq*dt,peakSign:pk<0?-1:1,fs,A,nyq:500/dt}}
+function wavFine(W,fine){const hw=(W.w.length-1)/2,nq=Math.floor(hw*W.dt/fine),o=new Float64Array(2*nq+1);
+  for(let i=-nq;i<=nq;i++){const x=i*fine/W.dt+hw,a=Math.floor(x),f=x-a;o[i+nq]=W.w[a]*(1-f)+(a+1<W.w.length?W.w[a+1]:0)*f}return o}
 function xcorrBest(a,b,dt,maxLagMs,t,tA,tB){ // a=synthetic series, b=seismic series on same grid t; lag>0 means synthetic must move later
   const n=a.length,L=Math.round(maxLagMs/dt);let best={c:-2,lag:0};const res=[];
   for(let l=-L;l<=L;l++){let sa=0,sb=0,saa=0,sbb=0,sab=0,m=0;
@@ -2229,7 +2274,7 @@ async function seisTraceAt(il,xl){const sg=S.segy;if(!sg)throw new Error('Load a
   const ki=sg.is3d?Math.round((il-sg.il0)/sg.ilStep):0,kj=Math.round((xl-sg.xl0)/sg.xlStep);
   if(ki<0||ki>=sg.nIL||kj<0||kj>=sg.nXL)throw new Error('Inline/crossline is outside the active seismic dataset (IL '+sg.il0+'..'+(sg.il0+(sg.nIL-1)*sg.ilStep)+', XL '+sg.xl0+'..'+(sg.xl0+(sg.nXL-1)*sg.xlStep)+')');
   const sec=await sg.section('il',ki);return {tr:Float64Array.from(sec.data.subarray(kj*sg.ns,(kj+1)*sg.ns)),dt:sg.dt,il:sg.il0+ki*sg.ilStep,xl:sg.xl0+kj*sg.xlStep}}
-function tieDefaults(d){const sg=S.segy,g=tieGuess(d.w);return {fpeak:25,pol:1,shift:0,il:sg?Math.round(sg.il0+(sg.nIL-1)/2*sg.ilStep):0,xl:sg?Math.round(sg.xl0+(sg.nXL-1)/2*sg.xlStep):0,tA:100,tB:1000,lag:100,son:g.son,den:g.den,t0:0,csText:''}}
+function tieDefaults(d){const sg=S.segy,g=tieGuess(d.w);return {fpeak:25,pol:1,shift:0,il:sg?Math.round(sg.il0+(sg.nIL-1)/2*sg.ilStep):0,xl:sg?Math.round(sg.xl0+(sg.nXL-1)/2*sg.xlStep):0,tA:100,tB:1000,lag:100,son:g.son,den:g.den,t0:0,csText:'',wsrc:'ricker',wph:'zero',wdeg:0,wlen:120,wlam:10,wrad:2}}
 function parseCheckshot(t){return numRows(t,2)}
 async function wellTie(id,keepScroll){
   const d=PROJ.datasets.find(x=>x.id===id&&x.type==='well');if(!d)return;const w=d.w;const st=d.state;st.tie=Object.assign(tieDefaults(d),st.tie||{});const T=st.tie;
@@ -2242,7 +2287,12 @@ async function wellTie(id,keepScroll){
   h+='<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:6px 14px;margin:8px 0">'+
    '<label>Sonic / velocity curve <select id="tSon">'+opts(T.son,false)+'</select></label>'+
    '<label>Density curve <select id="tDen">'+opts(T.den,true)+'</select></label>'+
-   '<label>Wavelet: Ricker, peak Hz <input type="number" id="tF" min="3" max="120" step="1" value="'+T.fpeak+'" style="width:60px"></label>'+
+   '<label>Wavelet source <select id="tWs"><option value="ricker">Ricker (typed peak Hz)</option><option value="stat">Statistical (from seismic around the well)</option><option value="well">From well tie (least squares)</option></select></label>'+
+   '<label>Ricker peak Hz <input type="number" id="tF" min="3" max="120" step="1" value="'+T.fpeak+'" style="width:60px"></label>'+
+   '<label>Statistical phase <select id="tWp"><option value="zero">Zero phase</option><option value="min">Minimum phase</option><option value="const">Constant rotation</option></select> <input type="number" id="tWd" step="5" value="'+T.wdeg+'" style="width:56px" title="Degrees, used with constant rotation. 0 = zero phase, 90 = antisymmetric."> deg</label>'+
+   '<label>Wavelet length (ms) <input type="number" id="tWl" min="40" max="400" value="'+T.wlen+'" style="width:60px"></label>'+
+   '<label>Stabilisation % (well tie) <input type="number" id="tWm" min="0.1" max="100" step="any" value="'+T.wlam+'" style="width:60px"></label>'+
+   '<label>Seismic traces for statistical (radius, 0 = one trace, 2 = 5x5) <input type="number" id="tWr" min="0" max="5" value="'+T.wrad+'" style="width:50px"></label>'+
    '<label>Polarity <select id="tPol"><option value="1">Normal (impedance increase = peak)</option><option value="-1">Reversed</option></select></label>'+
    '<label>Seismic inline <input type="number" id="tIL" value="'+T.il+'" style="width:70px"> crossline <input type="number" id="tXL" value="'+T.xl+'" style="width:70px"></label>'+
    '<label>TWT at first log sample (ms) <input type="number" id="tT0" step="any" value="'+T.t0+'" style="width:70px"></label>'+
@@ -2250,9 +2300,11 @@ async function wellTie(id,keepScroll){
    '<label>Correlation window (ms) <input type="number" id="tA" value="'+T.tA+'" style="width:60px"> to <input type="number" id="tB" value="'+T.tB+'" style="width:60px"></label>'+
    '<label>Max lag searched (ms) <input type="number" id="tLag" value="'+T.lag+'" style="width:60px"></label>'+
    '<label>Checkshot / time-depth file (TVD, TWT ms) <input type="file" id="tCsF"></label><span><button id="tCsClr">Clear checkshot</button> <button id="tBest">Apply best shift</button> <button id="tZero">Shift = 0</button></span></div>';
-  h+='<div id="tInfo" style="margin:6px 0;color:#c9d3dc"></div><canvas id="tCv"></canvas>';
+  h+='<div id="tInfo" style="margin:6px 0;color:#c9d3dc"></div><canvas id="tWv"></canvas><div><button id="tWx">Export wavelet (CSV)</button></div><canvas id="tCv"></canvas>';
   ov.innerHTML=h;document.body.appendChild(ov);
-  const q=s=>ov.querySelector(s);q('#tPol').value=String(T.pol);
+  const q=s=>ov.querySelector(s);q('#tPol').value=String(T.pol);q('#tWs').value=T.wsrc;q('#tWp').value=T.wph;
+  q('#tWs').onchange=e=>{T.wsrc=e.target.value;wellTie(id)};q('#tWp').onchange=e=>{T.wph=e.target.value;wellTie(id)};
+  for(const [s,k,lo,hi] of [['#tWd','wdeg',-180,180],['#tWl','wlen',40,400],['#tWm','wlam',0.1,100],['#tWr','wrad',0,5]])q(s).onchange=e=>{let v=+e.target.value;if(!isFinite(v))v=T[k];v=Math.min(hi,Math.max(lo,v));T[k]=v;wellTie(id)};
   const redo=()=>wellTie(id);
   q('#tClose').onclick=()=>ov.remove();
   const num=(sel,k,lo,hi)=>q(sel).onchange=e=>{let v=+e.target.value;if(!isFinite(v))v=T[k];if(lo!=null)v=Math.max(lo,v);if(hi!=null)v=Math.min(hi,v);T[k]=v;redo()};
@@ -2264,18 +2316,50 @@ async function wellTie(id,keepScroll){
   try{
     const cs=T.csText?parseCheckshot(T.csText):null;if(T.csText&&(!cs||cs.length<2))throw new Error('Checkshot needs at least 2 numeric rows: TVD (m), TWT (ms)');
     const P={fpeak:T.fpeak,dtms:S.segy?S.segy.dt:4,t0ms:T.t0,polarity:T.pol,sonName:T.son,denName:T.den,checkshot:cs,tMaxMs:S.segy?S.segy.ns*S.segy.dt:1e9};
-    const R=tieCompute(w,d.dev,w.kb,P);const sTr=await seisTraceAt(T.il,T.xl);
+    let R=tieCompute(w,d.dev,w.kb,P);const sTr=await seisTraceAt(T.il,T.xl);
     // seismic on grid R.t ; synthetic with bulk shift
     const sa=R.t.map(t=>{const k=t/sTr.dt,i=Math.round(k);return Math.abs(k-i)<1e-6&&i>=0&&i<sTr.tr.length?sTr.tr[i]:lerpAt(Float64Array.from({length:sTr.tr.length},(_,i)=>i*sTr.dt),sTr.tr,t)});
+    
+    let WV=null,wnote='';const dtq=P.dtms;
+    const onGrid=s2=>R.t.map(t=>{const k=t/s2.dt,i=Math.round(k);return Math.abs(k-i)<1e-6&&i>=0&&i<s2.tr.length?s2.tr[i]:lerpAt(Float64Array.from({length:s2.tr.length},(_,i)=>i*s2.dt),s2.tr,t)});
+    if(T.wsrc==='stat'){const sg=S.segy,trs=[],rad=sg.is3d?T.wrad:0;
+      for(let a=-rad;a<=rad;a++)for(let b2=-rad;b2<=rad;b2++){try{const s2=await seisTraceAt(sTr.il+a*(sg.is3d?sg.ilStep:0),sTr.xl+b2*sg.xlStep);trs.push(onGrid(s2))}catch(e){}}
+      WV=statWavelet(trs,dtq,R.t,T.tA,T.tB,T.wlen,T.wph,T.wdeg);WV.noPol=false;
+      R=tieCompute(w,d.dev,w.kb,Object.assign({},P,{wav:WV}));
+      wnote='Statistical wavelet from '+WV.nTraces+' trace(s), amplitude spectrum in the window '+T.tA+' to '+T.tB+' ms, phase set by you ('+({zero:'zero',min:'minimum',const:'rotated '+T.wdeg+' deg'})[T.wph]+'). The data cannot tell the phase: it is an assumption.'}
+    else if(T.wsrc==='well'){const r0=R.refl,shR=R.t.map((t0,i)=>(t0-T.shift<R.t[0]||t0-T.shift>R.t[R.t.length-1])?0:lerpAt(R.t,r0,t0-T.shift));
+      const lam=T.wlam/100,mid=(T.tA+T.tB)/2,nE=wavIdx(R.t,T.tA,T.tB).length;
+      WV=wellWavelet(shR,sa,dtq,R.t,T.tA,T.tB,T.wlen,lam);WV.noPol=true;
+      const w1=wellWavelet(shR,sa,dtq,R.t,T.tA,mid,T.wlen,lam),cv=convCentered(Float64Array.from(shR),w1.w);
+      const ixT=wavIdx(R.t,mid,T.tB),xa=ixT.map(i=>cv[i]),xb=ixT.map(i=>sa[i]);let ma=0,mb=0;xa.forEach((v,i)=>{ma+=v;mb+=xb[i]});ma/=xa.length;mb/=xb.length;let sab=0,saa=0,sbb=0;xa.forEach((v,i)=>{sab+=(v-ma)*(xb[i]-mb);saa+=(v-ma)**2;sbb+=(xb[i]-mb)**2});
+      WV.valid=sab/Math.sqrt(saa*sbb||1);
+      const sh0=Object.assign({},P,{wav:WV});R=tieCompute(w,d.dev,w.kb,sh0);
+      wnote='Well-tie wavelet: least squares from the reflectivity (with the current bulk shift of '+T.shift+' ms applied) and the seismic in '+T.tA+' to '+T.tB+' ms, stabilisation '+T.wlam+'%. It also absorbs any time-depth error, noise and processing effects, and it is fitted to the same window it is tested on, so the match is optimistic. Honest check: wavelet estimated on '+T.tA+' to '+mid+' ms, tested on '+mid+' to '+T.tB+' ms: correlation '+WV.valid.toFixed(3)+'. Polarity box is ignored (absorbed in the wavelet).'}
+    const WS=WV?wavStats(WV.w,dtq):wavStats((()=>{const r=ricker(T.fpeak,dtq,T.wlen);return r})(),dtq);window.WAVINFO={src:T.wsrc,dom:+WS.dom.toFixed(1),band6:[+WS.f3lo.toFixed(1),+WS.f3hi.toFixed(1)],phase:+WS.phase.toFixed(1),peakLag:WS.peakLag,valid:WV&&WV.valid!=null?+WV.valid.toFixed(3):null};
+    const wplot=WV?WV.w:ricker(T.fpeak,dtq,T.wlen);tieWavDraw(q('#tWv'),wplot,dtq,WS,T.wsrc);
+    q('#tWx').onclick=()=>{const hwq=(wplot.length-1)/2;let csv='time_ms,amplitude\n';for(let i=0;i<wplot.length;i++)csv+=((i-hwq)*dtq)+','+wplot[i]+'\n';const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='wavelet.csv';a.click()};
+    const wInfoTxt=' Wavelet: '+(T.wsrc==='ricker'?'Ricker '+T.fpeak+' Hz':T.wsrc==='stat'?'statistical':'from well tie')+', dominant '+WS.dom.toFixed(0)+' Hz (-6 dB band '+WS.f3lo.toFixed(0)+' to '+WS.f3hi.toFixed(0)+' Hz), phase rotation about '+WS.phase.toFixed(0)+' deg, peak at '+WS.peakLag+' ms. '+wnote;
     const syn0=R.syn,tt=R.t;const shifted=tt.map(t=>lerpAt(tt,syn0,t-T.shift)).map((v,i)=>(tt[i]-T.shift<tt[0]||tt[i]-T.shift>tt[tt.length-1])?0:v);
     const x0=xcorrBest(syn0,sa,P.dtms,T.lag,tt,T.tA,T.tB),x1=xcorrBest(shifted,sa,P.dtms,T.lag,tt,T.tA,T.tB);
     q('#tBest').onclick=()=>{T.shift=x0.best.lag;redo()};
     const warn=[];if(!R.usedCS&&d.dev==null&&!(w.curves[0].data[0]===0))warn.push('Log starts at '+w.curves[0].data[0]+' '+w.depthUnit+' and no t0 or checkshot is given: TWT at the first sample is taken as the value in the t0 box.');
     info.innerHTML='Time-depth: '+(R.usedCS?'from checkshot ('+cs.length+' points)':'integrated from the '+esc(T.son)+' curve (units read as '+({usm:'us/m',usft:'us/ft',ms:'m/s',fts:'ft/s'}[R.sonUnitKind])+')')+', datum = KB, '+(d.dev?'TVD from the deviation survey':'vertical well assumed (TVD = MD)')+'. Seismic trace: IL '+sTr.il+' XL '+sTr.xl+' (nearest trace to the typed IL/XL). Window '+T.tA+' to '+T.tB+' ms. '+
-     '<br><b>Correlation with current shift ('+T.shift+' ms): '+x1.best.c.toFixed(3)+'</b> at lag '+x1.best.lag+' ms (residual).  <b>Best bulk shift found with no shift applied: '+x0.best.lag+' ms</b> (corr '+x0.best.c.toFixed(3)+'); positive means move the synthetic later. '+(Math.abs(x0.best.lag)>=T.lag-P.dtms?'<span style="background:#6b1f1f;color:#fff;padding:2px 6px">Best lag is at the search limit: not a reliable result.</span> ':'')+warn.map(m=>'<span style="background:#6b1f1f;color:#fff;padding:2px 6px">'+esc(m)+'</span> ').join('');
+     '<br><b>Correlation with current shift ('+T.shift+' ms): '+x1.best.c.toFixed(3)+'</b> at lag '+x1.best.lag+' ms (residual).  <b>Best bulk shift found with no shift applied: '+x0.best.lag+' ms</b> (corr '+x0.best.c.toFixed(3)+'); positive means move the synthetic later. '+(Math.abs(x0.best.lag)>=T.lag-P.dtms?'<span style="background:#6b1f1f;color:#fff;padding:2px 6px">Best lag is at the search limit: not a reliable result.</span> ':'')+warn.map(m=>'<span style="background:#6b1f1f;color:#fff;padding:2px 6px">'+esc(m)+'</span> ').join('')+'<br>'+esc(wInfoTxt);
     window.TIEINFO={corr:+x1.best.c.toFixed(3),lag:x1.best.lag,best0:x0.best.lag,corr0:+x0.best.c.toFixed(3),cs:R.usedCS,n:tt.length};
     tieDraw(cvs,R,tt,shifted,sa,T,d,x0);
   }catch(e){info.innerHTML='<span style="background:#6b1f1f;color:#fff;padding:4px 8px">'+esc(e.message)+'</span>';cvs.width=10;cvs.height=10}
+}
+function tieWavDraw(cvs,w,dt,WS,src){
+  const W=720,H=190;cvs.width=W;cvs.height=H;cvs.style.cssText='position:static;display:block;width:'+W+'px;height:'+H+'px;background:#10141a;margin:6px 0';
+  const g=cvs.getContext('2d');g.fillStyle='#10141a';g.fillRect(0,0,W,H);g.font='bold 12px sans-serif';g.fillStyle='#e8edf2';g.fillText('Wavelet ('+({ricker:'Ricker',stat:'statistical',well:'from well tie'})[src]+')',8,16);g.fillText('Amplitude spectrum',380,16);
+  const hw=(w.length-1)/2;let m=0;for(const v of w)m=Math.max(m,Math.abs(v));m=m||1;
+  const x0=40,pw=300,y0=30,ph=130,yc=y0+ph/2;g.strokeStyle='#46525f';g.strokeRect(x0,y0,pw,ph);g.beginPath();g.moveTo(x0,yc);g.lineTo(x0+pw,yc);g.stroke();
+  const xT=i=>x0+i/(w.length-1)*pw;g.strokeStyle='#56B4E9';g.lineWidth=2;g.beginPath();w.forEach((v,i)=>{const Y=yc-v/m*(ph/2-4);i?g.lineTo(xT(i),Y):g.moveTo(xT(i),Y)});g.stroke();
+  g.setLineDash([4,3]);g.strokeStyle='#fff';g.lineWidth=1;g.beginPath();g.moveTo(xT(hw),y0);g.lineTo(xT(hw),y0+ph);g.stroke();g.setLineDash([]);
+  g.fillStyle='#9aa7b4';g.font='11px sans-serif';g.textAlign='left';g.fillText((-hw*dt)+' ms',x0,y0+ph+14);g.textAlign='right';g.fillText((hw*dt)+' ms',x0+pw,y0+ph+14);g.textAlign='center';g.fillText('0 (dashed)',xT(hw),y0+ph+14);
+  const sx=400,sw=300;g.strokeStyle='#46525f';g.strokeRect(sx,y0,sw,ph);const A=WS.A,mx=Math.max(...A)||1,fmax=Math.min(WS.nyq,150),kmax=Math.min(A.length-1,Math.round(fmax/WS.fs));
+  g.strokeStyle='#D55E00';g.lineWidth=2;g.setLineDash([8,4]);g.beginPath();for(let k=0;k<=kmax;k++){const X=sx+k/kmax*sw,Y=y0+ph-A[k]/mx*(ph-6);k?g.lineTo(X,Y):g.moveTo(X,Y)}g.stroke();g.setLineDash([]);
+  g.fillStyle='#9aa7b4';g.textAlign='left';g.fillText('0 Hz',sx,y0+ph+14);g.textAlign='right';g.fillText((kmax*WS.fs).toFixed(0)+' Hz',sx+sw,y0+ph+14);g.textAlign='center';g.fillStyle='#fff';const px=sx+WS.dom/(kmax*WS.fs)*sw;g.fillText('dominant '+WS.dom.toFixed(0)+' Hz',Math.min(sx+sw-50,Math.max(sx+50,px)),y0+ph+28);
 }
 function tieDraw(cvs,R,tt,syn,sa,T,d,xc){
   const AX=56,PW=118,GAP=8,HH=58,PH=640,cols=['Velocity (m/s)','Impedance','Reflectivity','Synthetic','Seismic','Overlay'];
@@ -2636,8 +2720,31 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     const z=await velDepthAt(100,300,600);c.z600=+z.toFixed(1);
     S.volR=rv;renderItems();c.panel=$('volPanel').innerText.slice(0,240);
     window.VVCHK=c}
+  if(_tok.includes('wavtest')){const c={};
+    let sd=12345;const rnd=()=>{sd=(sd*1103515245+12345)&0x7fffffff;return sd/0x7fffffff},gau=()=>{let s=0;for(let i=0;i<12;i++)s+=rnd();return s-6};
+    const dt=4,n=300,tt=Array.from({length:n},(_,i)=>i*dt),hwq=15,len=hwq*2*dt;
+    const rot=(w,deg)=>{let nf=512;const re=new Float64Array(nf),im=new Float64Array(nf),h=(w.length-1)/2;for(let q=-h;q<=h;q++)re[(q+nf)%nf]=w[q+h];fftC(re,im,false);
+      const th=deg*Math.PI/180;for(let k=1;k<nf/2;k++){const a=re[k],b=im[k],cr=Math.cos(-th),ci=Math.sin(-th);re[k]=a*cr-b*ci;im[k]=a*ci+b*cr;re[nf-k]=re[k];im[nf-k]=-im[k]}im[0]=im[nf/2]=0;fftC(re,im,true);const o=new Float64Array(w.length);for(let q=-h;q<=h;q++)o[q+h]=re[(q+nf)%nf];return o};
+    const cor=(a,b)=>{let sa=0,sb=0,saa=0,sbb=0,sab=0;const m=a.length;for(let i=0;i<m;i++){sa+=a[i];sb+=b[i];saa+=a[i]*a[i];sbb+=b[i]*b[i];sab+=a[i]*b[i]}return (sab-sa*sb/m)/Math.sqrt((saa-sa*sa/m)*(sbb-sb*sb/m))};
+    const nrm=w=>{let m=0;for(const v of w)m=Math.max(m,Math.abs(v));return Array.from(w,v=>v/m)};
+    const mkR=()=>Float64Array.from({length:n},()=>gau()*(rnd()<0.3?1:0.2));
+    const run=(trueW,nTr,noise)=>{const rs=[],ss=[];for(let k=0;k<nTr;k++){const r=mkR(),s=convCentered(r,trueW);let e=0;s.forEach(v=>e+=v*v);const sg=Math.sqrt(e/n)*noise;for(let i=0;i<n;i++)s[i]+=gau()*sg/Math.sqrt(1);rs.push(r);ss.push(s)}return {rs,ss}};
+    const ric=ricker(30,dt,len);
+    for(const deg of [0,90,45]){const tw=rot(ric,deg),D=run(tw,9,0.15);
+      const lsw=wellWavelet(D.rs[0],D.ss[0],dt,tt,0,1196,len,0.05);const st=statWavelet(D.ss,dt,tt,0,1196,len,'const',deg),st0=statWavelet(D.ss,dt,tt,0,1196,len,'zero',0);
+      c['rot'+deg]={lsCorr:+cor(nrm(lsw.w),nrm(tw)).toFixed(3),statConstCorr:+cor(nrm(st.w),nrm(tw)).toFixed(3),statZeroCorr:+cor(nrm(st0.w),nrm(tw)).toFixed(3),lsPhase:+wavStats(lsw.w,dt).phase.toFixed(1),lsDom:+wavStats(lsw.w,dt).dom.toFixed(1)}}
+    {const D=run(ric,9,0.1),mp=statWavelet(D.ss,dt,tt,0,1196,len,'min',0);let e=0,et=0;mp.w.forEach((v,i)=>{e+=v*v;if(i>=hwq)et+=v*v});c.minPhaseCausalFrac=+(et/e).toFixed(3);const ms=wavStats(mp.w,dt);c.minPhase={peakLag:ms.peakLag,dom:+ms.dom.toFixed(1)};
+      const z=statWavelet(D.ss,dt,tt,0,1196,len,'zero',0),zs=wavStats(z.w,dt);c.zero={dom:+zs.dom.toFixed(1),peakLag:zs.peakLag,phase:+zs.phase.toFixed(1),corrToRicker:+cor(nrm(z.w),nrm(ric)).toFixed(3)}}
+    {const D=run(rot(ric,90),1,0.15),r=D.rs[0],s=D.ss[0],h=wellWavelet(r,s,dt,tt,0,598,len,0.05);const cv=convCentered(r,h.w);c.overfit={inWin:+cor(cv.slice(0,150),s.slice(0,150)).toFixed(3),outWin:+cor(cv.slice(150,300),s.slice(150,300)).toFixed(3)}}
+    {const jobs={};$('projLasDemo').click();document.getElementById('wellOv')&&document.getElementById('wellOv').remove();
+      const wd=PROJ.datasets.find(x=>x.type==='well'),st=wd.state;st.topsText='';wellRecompute(wd);
+      for(const src of ['ricker','stat','well']){st.tie=Object.assign(tieDefaults(wd),{wsrc:src,wph:'zero',wdeg:0,tA:100,tB:1000});await wellTie(wd.id);jobs[src]={tie:window.TIEINFO,wav:window.WAVINFO}}
+      c.ui=jobs;st.tie.wsrc='well';await wellTie(wd.id);}
+    window.WAVCHK=c}
   document.title='READY '+s.n+' '+s.nIL+'x'+s.nXL+' reg='+s.regular+(window.CMPSTAT?' '+JSON.stringify(window.CMPSTAT):'')+(window.AVOINFO?' '+JSON.stringify(window.AVOINFO):'')+(window.VELCHK?' '+JSON.stringify(window.VELCHK):'')+(window.PROJCHK?' '+JSON.stringify(window.PROJCHK):'')+(window.CRSCHK?' '+JSON.stringify(window.CRSCHK):'')+(window.WELLCHK?' '+JSON.stringify(window.WELLCHK):'')+(window.DEVCHK?' '+JSON.stringify(window.DEVCHK):'')+(window.TIECHK?' '+JSON.stringify(window.TIECHK):'')+(window.SHPCHK?' '+JSON.stringify(window.SHPCHK):'');
 })();
 </script>
 </body>
 </html>
+
+    
