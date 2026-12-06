@@ -2119,7 +2119,8 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
     const U={kind:'utm',zone:36,south:false},G={kind:'wgs84'},I={kind:'itm'};
     const faultU=[[700400,3550300],[701200,3550500],[701800,3551300]],leaseU=[[699500,3549500],[702800,3549500],[702800,3551900],[699500,3551900],[699500,3549500]],ptsU=[[701125,3550750],[701500,3551100],[700500,3550900]];
     const mkF=async(nm,kind,parts,fields,attrs,wkt)=>{const o=shpWrite(kind,parts.map((p,i)=>({parts:p,attrs:attrs[i]})),fields,wkt);return [new File([o.shp],nm+'.shp'),new File([o.dbf],nm+'.dbf'),new File([o.prj],nm+'.prj')]};
-    const F=[{name:'NAME',type:'C',len:24},{name:'ID',type:'N',len:6}];
+    const F=[{name:'NAME',type:'C',len:24},{name:'ID',type:'N',len:
+    6}];
     const f1=await mkF('fault_lonlat','line',[[faultU.map(p=>crsConvert(U,G,p[0],p[1]))]],F,[{NAME:'Fault A (generated, lon/lat)',ID:1}],wkG);
     const f2=await mkF('lease_itm','polygon',[[leaseU.map(p=>crsConvert(U,I,p[0],p[1]))]],F,[{NAME:'Lease block (generated, ITM)',ID:2}],wkI);
     const f3=await mkF('prospects_utm','point',ptsU.map(p=>[[p]]),F,ptsU.map((p,i)=>({NAME:'Prospect '+'ABC'[i]+' (generated, UTM)',ID:10+i})),wkU);
