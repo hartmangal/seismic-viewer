@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; frame-src 'none'; object-src 'none'; base-uri 'none'">
 <script>
 /* Security bootstrap: wraps every network-capable API before any app code runs, so every call is logged. */
-window.SEC={log:[],viol:[],version:'2026-12-06a',sha:null};
+window.SEC={log:[],viol:[],version:'2026-12-08a',sha:null};
 (function(){
  function same(u){try{var x=new URL(u,location.href);if(x.origin===location.origin)return true;if(location.origin==='null')return x.protocol==='file:';return false}catch(e){return false}}
  function rec(kind,u){var e={t:new Date().toISOString(),kind:kind,url:String(u)};e.ok=same(u);SEC.log.push(e);if(!e.ok)SEC.viol.push(e)}
@@ -48,6 +48,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
 .hint{color:var(--mut);font-size:12px;line-height:1.45}
 #banner{position:absolute;top:8px;inset-inline-start:64px;background:#000a;padding:6px 10px;border-radius:6px;font-size:12px;pointer-events:none}
 </style>
+<link rel="stylesheet" href="help.css">
 </head>
 <body>
 <header>
@@ -4870,6 +4871,7 @@ window.SV=(function(){
 <script src="geoproj-io.js" onerror="void 0"></script>
 <script src="ml.js" onerror="void 0"></script>
 <script src="idw.js" onerror="void 0"></script>
+<script src="help.js"></script>
 </body>
 </html>
 
