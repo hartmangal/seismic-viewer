@@ -1,0 +1,1187 @@
+{
+ "app": "Zeuglodon Interpreter",
+ "appVersion": "2026-12-08a",
+ "built": "2026-12-07",
+ "copyright": "Copyright (c) 2026 Gal Hartman. All rights reserved.",
+ "topics": [
+  {
+   "id": "addH",
+   "title": "+ Horizon and + Fault",
+   "type": "action",
+   "status": "DRAFT (text from code, not yet walked in live app); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [
+    "horizon",
+    "fault",
+    "new item",
+    "interpretation",
+    "add"
+   ],
+   "controls": [
+    "addH",
+    "addF"
+   ],
+   "body": "Purpose: create an item to pick on.\n1. Click **+ Horizon** or **+ Fault**. It is selected.\n2. Use **Pick** and click on the section to add points.\nNote: if you see 'Add a horizon or fault first', do this step.",
+   "draft": true
+  },
+  {
+   "id": "avoBtn",
+   "title": "AVO (synthetic)",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "avoBtn"
+   ],
+   "body": "Purpose: AVO / DHI checks on synthetic angle stacks\n\nSteps:\n1. Click **AVO (synthetic)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "avoClose",
+   "title": "Close",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "avoClose"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bCache",
+   "title": "Open cache folder…",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bCache"
+   ],
+   "body": "Purpose: Open a folder with an svcache1 cache (manifest.json plus tiles), for very large cubes like F3. Everything stays on your computer.\n\nSteps:\n1. Click **Open cache folder…**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bCacheBuild",
+   "title": "Build cache…",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bCacheBuild"
+   ],
+   "body": "Purpose: Build an svcache1 cache folder from the loaded SEG-Y (for very large cubes). Everything stays on your computer.\n\nSteps:\n1. Click **Build cache…**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bCacheCancel",
+   "title": "Cancel",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bCacheCancel"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Cancel**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bCacheClose",
+   "title": "Close",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bCacheClose"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bCacheGo",
+   "title": "Pick folder and build",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bCacheGo"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Pick folder and build**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bDataFolder",
+   "title": "Open data folder…",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bDataFolder"
+   ],
+   "body": "Purpose: Pick the folder your SEG-Y files live in. The app then sees new SEG-Y files and cache folders there by itself, opens a matching cache silently, and builds caches next to your data. One pick, remembered on this computer.\n\nSteps:\n1. Click **Open data folder…**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bDemo",
+   "title": "Demo cube",
+   "type": "action",
+   "status": "DRAFT (text from code, not yet walked in live app)",
+   "app_version": "unversioned",
+   "keywords": [
+    "demo",
+    "synthetic",
+    "practise"
+   ],
+   "controls": [
+    "bDemo"
+   ],
+   "body": "Purpose: load a generated synthetic cube to practise.\n1. Click **Demo cube**.\nExpected: a synthetic 3D cube opens.",
+   "draft": true
+  },
+  {
+   "id": "bDemo2",
+   "title": "Demo 2D line",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bDemo2"
+   ],
+   "body": "Purpose: Generated 2D line cut from the synthetic demo cube (real SEG-Y bytes, position only in the CDP header word)\n\nSteps:\n1. Click **Demo 2D line**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bMl",
+   "title": "ML",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bMl"
+   ],
+   "body": "Purpose: ML faults: run a local, user-supplied model on the current section. Opt-in, nothing is uploaded\n\nSteps:\n1. Click **ML**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bMlCancel",
+   "title": "Cancel",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bMlCancel"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Cancel**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bMlClose",
+   "title": "Close",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bMlClose"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bMlDemo",
+   "title": "Try bundled demo model",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bMlDemo"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Try bundled demo model**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bMlLoad",
+   "title": "Load model file…",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bMlLoad"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Load model file…**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bMlRemember",
+   "title": "Keep on this computer",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bMlRemember"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Keep on this computer**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bMlRun",
+   "title": "Run on current section",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bMlRun"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Run on current section**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bOpen",
+   "title": "Open SEG-Y...",
+   "type": "action",
+   "status": "DRAFT (text from code, not yet walked in live app)",
+   "app_version": "unversioned",
+   "keywords": [
+    "segy",
+    "open file",
+    "load"
+   ],
+   "controls": [
+    "bOpen",
+    "bReindex"
+   ],
+   "body": "Purpose: open a SEG-Y file from your disk. It is read locally and never uploaded.\n1. Click **Open SEG-Y...** (or drop the file on the page).\n2. If the geometry looks wrong, change **Header bytes** and click **Re-read**.\nExpected: the file info line shows traces, samples, sample rate and 2D/3D.",
+   "draft": true
+  },
+  {
+   "id": "bRgt",
+   "title": "RGT",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bRgt"
+   ],
+   "body": "Purpose: RGT: dense relative geologic time from dip-guided least squares (local, GPU with CPU fallback). Shows contour overlay on the current section\n\nSteps:\n1. Click **RGT**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bSave",
+   "title": "Save picks, load picks, export CSV",
+   "type": "action",
+   "status": "DRAFT (text from code, not yet walked in live app)",
+   "app_version": "unversioned",
+   "keywords": [
+    "save",
+    "picks",
+    "json",
+    "csv",
+    "export",
+    "load"
+   ],
+   "controls": [
+    "bSave",
+    "bLoad",
+    "bCsv"
+   ],
+   "body": "Purpose: keep or share your interpretation.\n1. **Save picks (JSON)** writes your horizons and faults to a file.\n2. **Load picks** reads that file back.\n3. **Export CSV** writes the picks as a table.",
+   "draft": true
+  },
+  {
+   "id": "bSec",
+   "title": "Security",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bSec"
+   ],
+   "body": "Purpose: Security and privacy: what this page loads, stores and sends, plus a pinned offline copy\n\nSteps:\n1. Click **Security**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bSecClose",
+   "title": "Close",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bSecClose"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bSecOff",
+   "title": "Download pinned offline copy",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bSecOff"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Download pinned offline copy**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bSecWipe",
+   "title": "Clear all local data",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bSecWipe"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear all local data**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bSlice",
+   "title": "Load time slice",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bSlice"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Load time slice**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bTrkDemo",
+   "title": "Load tracker (bundled demo / kept copy)",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bTrkDemo"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Load tracker (bundled demo / kept copy)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bTrkLearn",
+   "title": "Learn from my picks on this section",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bTrkLearn"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Learn from my picks on this section**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bTrkReset",
+   "title": "Reset tracker",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bTrkReset"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Reset tracker**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bTrkRun",
+   "title": "Track selected horizon on this section",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bTrkRun"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Track selected horizon on this section**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "bWhl",
+   "title": "Wheeler",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "bWhl"
+   ],
+   "body": "Purpose: Wheeler transform: flatten the section on its RGT field so geologic-time surfaces become horizontal. Hatched bands are missing section (lacunae). Local, GPU with CPU fallback\n\nSteps:\n1. Click **Wheeler**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "cvGo",
+   "title": "Convert",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "cvGo"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Convert**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "mClose",
+   "title": "Close",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "mClose"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "mFit",
+   "title": "Fit",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "mFit"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Fit**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "mGrab",
+   "title": "Grab",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "mGrab"
+   ],
+   "body": "Purpose: Grab a pick of the selected item and drag it to a new time or trace (section view, time domain)\n\nSteps:\n1. Click **Grab**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "mPick",
+   "title": "Pick, Pan, Erase, Undo, Fit",
+   "type": "action",
+   "status": "DRAFT (text from code, not yet walked in live app); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [
+    "pick",
+    "pan",
+    "erase",
+    "undo",
+    "fit",
+    "zoom",
+    "tool",
+    "mouse"
+   ],
+   "controls": [
+    "mPick",
+    "mPan",
+    "mErase",
+    "undo",
+    "fit"
+   ],
+   "body": "Purpose: basic section tools.\n1. **Pick**: click to add a point to the selected horizon or fault.\n2. **Pan**: drag (Shift+drag also pans). Mouse wheel zooms.\n3. **Erase**: remove points.\n4. **Undo** or Ctrl+Z undoes the last change. **Fit** shows the whole section.",
+   "draft": true
+  },
+  {
+   "id": "mTrack",
+   "title": "Auto-track",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "mTrack"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Auto-track**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "mTrack3",
+   "title": "Auto-track 3D",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "mTrack3"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Auto-track 3D**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "next",
+   "title": "▶",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "next"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **▶**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "prev",
+   "title": "◀",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "prev"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **◀**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "projExport",
+   "title": "Export exchange files",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "projExport"
+   ],
+   "body": "Purpose: Zip of SEG-Y, LAS, ASCII, ZMAP+ and shapefiles with a README. Not a Petrel project and not tested in Petrel.\n\nSteps:\n1. Click **Export exchange files**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "projLas",
+   "title": "Add well (LAS)",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "projLas"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Add well (LAS)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "projLasDemo",
+   "title": "Add generated test well",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "projLasDemo"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Add generated test well**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "projMap",
+   "title": "Project map",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "projMap"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Project map**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "projNew",
+   "title": "New",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "projNew"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **New**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "projOpen",
+   "title": "Open project",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "projOpen"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Open project**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "projSave",
+   "title": "Save project",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "projSave"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Save project**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "projShp",
+   "title": "Add shapefile (.shp + .dbf + .prj)",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "projShp"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Add shapefile (.shp + .dbf + .prj)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "qiBtn",
+   "title": "QI / Crossplots",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "qiBtn"
+   ],
+   "body": "Purpose: Quantitative interpretation and crossplots (add-on module qi.js)\n\nSteps:\n1. Click **QI / Crossplots**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "resetCam",
+   "title": "Reset view",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "resetCam"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Reset view**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "sIL",
+   "title": "Inline and Crossline view",
+   "type": "action",
+   "status": "DRAFT (text from code, not yet walked in live app)",
+   "app_version": "unversioned",
+   "keywords": [
+    "inline",
+    "crossline",
+    "line",
+    "direction"
+   ],
+   "controls": [
+    "sIL",
+    "sXL"
+   ],
+   "body": "Purpose: choose which direction you slice the cube.\n1. Click **Inline** or **Crossline**.\n2. Move the slider, use **<** / **>**, or the arrow keys to change the line.",
+   "draft": true
+  },
+  {
+   "id": "tBest",
+   "title": "Apply best shift",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "tBest"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Apply best shift**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "tClose",
+   "title": "Close",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "tClose"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "tCsClr",
+   "title": "Clear checkshot",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "tCsClr"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear checkshot**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "tWx",
+   "title": "Export wavelet (CSV)",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "tWx"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Export wavelet (CSV)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "tZero",
+   "title": "Shift = 0",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "tZero"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Shift = 0**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "trkHold",
+   "title": "Hold-out check",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "trkHold"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Hold-out check**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "trnExport",
+   "title": "Export labels",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "trnExport"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Export labels**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "trnList",
+   "title": "Training lines",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "trnList"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Training lines**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "v3d",
+   "title": "3D",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "v3d"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **3D**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "vMap",
+   "title": "Map",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "vMap"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Map**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "vSec",
+   "title": "Section",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "vSec"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Section**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "velClear",
+   "title": "Clear",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "velClear"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "velLoad",
+   "title": "Load velocity cube",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "velLoad"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Load velocity cube**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "wClose",
+   "title": "Close",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "wClose"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "wDevClr",
+   "title": "Clear",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "wDevClr"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "wFit",
+   "title": "Full range",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "wFit"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Full range**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "wTie",
+   "title": "Well tie (synthetic seismogram)",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "wTie"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Well tie (synthetic seismogram)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "wTopClr",
+   "title": "Clear",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "wTopClr"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "wTopGen",
+   "title": "Add generated test tops",
+   "type": "action",
+   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "app_version": "unversioned",
+   "keywords": [],
+   "controls": [
+    "wTopGen"
+   ],
+   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Add generated test tops**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "draft": true
+  },
+  {
+   "id": "wf-auto-track",
+   "title": "Auto-track a horizon (section or 3D)",
+   "type": "workflow",
+   "status": "PARTLY VERIFIED live 2026-12-07 (Demo cube, + Horizon, Auto-track, Method list and gate default 70, seed adds picks, Undo removes them, Classical also runs). Result quality not judged: seed was not placed on a clear peak.",
+   "app_version": "unversioned",
+   "keywords": [
+    "horizon",
+    "pick",
+    "tracker",
+    "autotrack",
+    "auto-track",
+    "follow",
+    "seed",
+    "fault",
+    "method",
+    "gated",
+    "sos",
+    "classical",
+    "correlation"
+   ],
+   "controls": [
+    "trk3dMethod",
+    "trkSos2",
+    "mTrack",
+    "mTrack3",
+    "trkMethod",
+    "trkGate",
+    "trkJump",
+    "trkMin",
+    "trkStrideXL",
+    "trkStepIL",
+    "snap"
+   ],
+   "body": "Purpose: follow one peak or trough across a section, or across the whole cube.\n\nBefore you start: load a cube or the demo (**Demo cube**). **Auto-track 3D** needs a 3D cube.\n\n1. Click **+ Horizon** so a horizon is selected.\n2. Click **Auto-track** (one section) or **Auto-track 3D** (inline after inline, builds the horizon map).\n3. Choose **Method**: **Gated + SOS (default)** smooths along the dip, follows the event while the waveform keeps matching and stops where it does not. **Classical** is the older follower.\n4. Set **Stop at faults (min corr %)**. Tracking stops where waveform correlation falls below this value. Default 70. 0 means never stop.\n5. Optional limits: **Max jump (samples/trace)**, **Min amplitude (% of clip)**, **Keep every Nth trace**, **3D: every Nth inline**. Tick **Snap picks to peak/trough** to snap.\n6. For **Auto-track 3D** only: **3D method** is **Same as Method** (default) or **Fast (classical)**, the older and much faster follower whatever Method says. **3D smoothing** is **Every inline** (default, best quality) or **Every 2nd inline (faster)**, which follows the other inlines with the same gating but no smoothing, about twice as fast.\n7. Click a seed point on a peak or trough in the section.\nExpected: picks appear to both sides of the seed and stop at weak amplitude, a jump above the limit, or low correlation (for example at a fault).\n\nCommon problems:\n- Tracking stops too early: lower **Stop at faults**, raise **Max jump**, or lower **Min amplitude**.\n- It runs across a fault: raise **Stop at faults**.\n- Use **Undo** (or Ctrl+Z) to remove a bad result; **Hold-out check** scores tracking against held-out lines.",
+   "draft": false
+  },
+  {
+   "id": "wf-geoproj",
+   "title": "Export and import a GeoProj file",
+   "type": "workflow",
+   "status": "DRAFT (from code and tooltips, not walked: file download/upload not run)",
+   "app_version": "unversioned",
+   "keywords": [
+    "geoproj",
+    "export",
+    "import",
+    "zip",
+    "project",
+    "exchange",
+    "petrel",
+    "share"
+   ],
+   "controls": [
+    "gpExport",
+    "gpImport"
+   ],
+   "body": "Purpose: move your project as one GeoProj zip. This is a private format of the author. It is not a Petrel project and is not tested in Petrel. Nothing is uploaded.\n\n1. Click **Export GeoProj**. The file is saved as <project name>.geoproj.zip. SEG-Y and LAS files are kept as they are; picks become x/y/time points.\n2. To open one, click **Import GeoProj** and choose the zip.\n3. A report of the import is shown. Items the viewer does not understand are kept unchanged when you export again.",
+   "draft": true
+  },
+  {
+   "id": "wf-learned-tracker",
+   "title": "Learned horizon tracker (opt-in, local)",
+   "type": "workflow",
+   "status": "DRAFT (from code, not walked)",
+   "app_version": "unversioned",
+   "keywords": [
+    "learned",
+    "tracker",
+    "learn",
+    "train",
+    "picks",
+    "hold-out",
+    "training lines",
+    "labels",
+    "model"
+   ],
+   "controls": [
+    "bTrkDemo",
+    "bTrkRun",
+    "bTrkLearn",
+    "bTrkReset",
+    "trkHold",
+    "trnList",
+    "trnExport"
+   ],
+   "body": "Purpose: a local model that learns from your picks. Nothing is uploaded.\n\n1. Click **Load tracker (bundled demo / kept copy)**, or pick horizons on several inlines and crosslines and click **Learn from my picks on this section**.\n2. Click **Training lines** and tick lines to hold out. The learner never trains on them; they only score it.\n3. Click **Hold-out check** to see the score.\n4. Click **Track selected horizon on this section** to apply it.\n5. **Export labels** saves your training labels. **Reset tracker** starts over.",
+   "draft": true
+  },
+  {
+   "id": "wf-load-cube",
+   "title": "Open a large SEG-Y cube or cache",
+   "type": "workflow",
+   "status": "DRAFT (from code, needs live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [
+    "segy",
+    "cube",
+    "cache",
+    "f3",
+    "big data",
+    "folder"
+   ],
+   "controls": [
+    "bDataFolder",
+    "bCache",
+    "bCacheBuild",
+    "bCacheGo",
+    "bSlice"
+   ],
+   "body": "Purpose: work with SEG-Y data that stays on your computer.\n\n1. Click **Open data folder...** and pick the folder with your SEG-Y files, or\n2. For very large cubes click **Build cache...**, then **Pick folder and build**.\n3. Later, **Open cache folder...** reopens a built cache.\n4. **Load time slice** shows a slice.\nExpected: the cube opens locally. Nothing is uploaded.",
+   "draft": true
+  },
+  {
+   "id": "wf-privacy",
+   "title": "Privacy: what stays on my computer",
+   "type": "workflow",
+   "status": "DRAFT (from code, needs live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [
+    "security",
+    "offline",
+    "clear data",
+    "privacy",
+    "upload"
+   ],
+   "controls": [
+    "bSec",
+    "bSecOff",
+    "bSecWipe"
+   ],
+   "body": "Purpose: check and control local storage.\n\n1. Click **Security** to see what the page loads, stores and sends.\n2. **Download pinned offline copy** saves an offline copy.\n3. **Clear all local data** wipes stored data.",
+   "draft": true
+  },
+  {
+   "id": "wf-projects",
+   "title": "Save, open and export a project",
+   "type": "workflow",
+   "status": "DRAFT (from code, needs live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [
+    "project",
+    "save",
+    "open",
+    "export",
+    "shapefile",
+    "map"
+   ],
+   "controls": [
+    "projNew",
+    "projSave",
+    "projOpen",
+    "projExport",
+    "projShp",
+    "projMap"
+   ],
+   "body": "Purpose: keep your work.\n\n1. **Save project** stores it; **Open project** reloads it; **New** starts empty.\n2. **Add shapefile (.shp + .dbf + .prj)** adds map data; **Project map** shows it.\n3. **Export exchange files** writes files for other tools.\nExpected: files are saved on your computer.",
+   "draft": true
+  },
+  {
+   "id": "wf-rgt-wheeler",
+   "title": "Flatten with RGT and Wheeler",
+   "type": "workflow",
+   "status": "DRAFT (from code, needs live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [
+    "rgt",
+    "wheeler",
+    "geologic time",
+    "flatten"
+   ],
+   "controls": [
+    "bRgt",
+    "bWhl"
+   ],
+   "body": "Purpose: view the section in relative geologic time.\n\n1. Load a section.\n2. Click **RGT** to compute relative geologic time (contours overlay).\n3. Click **Wheeler** to flatten on it. Hatched bands are missing section.\nExpected: time surfaces become horizontal.",
+   "draft": true
+  },
+  {
+   "id": "wf-try-demo",
+   "title": "Try the app with the built-in demo",
+   "type": "workflow",
+   "status": "DRAFT (from code, needs live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [
+    "demo",
+    "start",
+    "first time",
+    "synthetic"
+   ],
+   "controls": [
+    "bDemo2",
+    "vSec",
+    "v3d"
+   ],
+   "body": "Purpose: see the viewer working without any data file.\n\n1. Click **Demo 2D line** to load a synthetic 2D line.\n2. Use **Section**, **Map** and **3D** to switch views.\n3. Use **Fit** / **Reset view** to recentre.\nExpected: a synthetic section appears. Nothing is uploaded.",
+   "draft": true
+  },
+  {
+   "id": "wf-well-tie",
+   "title": "Tie a well to seismic",
+   "type": "workflow",
+   "status": "DRAFT (from code, needs live walkthrough)",
+   "app_version": "unversioned",
+   "keywords": [
+    "well",
+    "las",
+    "tops",
+    "checkshot",
+    "synthetic seismogram",
+    "wavelet"
+   ],
+   "controls": [
+    "projLas",
+    "projLasDemo",
+    "wTopGen",
+    "wTie",
+    "tBest",
+    "tZero",
+    "tCsClr",
+    "tWx"
+   ],
+   "body": "Purpose: compare a synthetic seismogram with the seismic.\n\n1. Click **Add well (LAS)** (or **Add generated test well** to practise).\n2. Optional: **Add generated test tops**.\n3. Open **Well tie (synthetic seismogram)**.\n4. **Apply best shift** accepts the best match, **Shift = 0** undoes it.\n5. **Export wavelet (CSV)** saves the wavelet.\nExpected: the well shows on the section with a tie.",
+   "draft": true
+  }
+ ]
+}
