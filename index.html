@@ -2684,15 +2684,19 @@ function trkOpts(){return {jump:Math.max(1,+$('trkJump').value||4),minAmp:S.clip
 function putPick(it,p){const o=it.points.findIndex(q=>q.il===p.il&&q.xl===p.xl);if(o>=0)it.points[o]=p;else it.points.push(p)}
 /* Auto-track method: gated+SOS (default) or classical. Gated+SOS = structure-oriented smoothing, then correlation-gated following that STOPS where the waveform stops matching (no guess through faults). */
 function trkMethod(){const e=document.getElementById('trkMethod');return e?e.value:'gsos'}
+const TRKT={sm:0,fo:0,n:0};
 function trkSeedTrack(data,nx,ns,x0,t0,pol,jump0,o){
-  if((o.m||trkMethod())==='classic')return trackLine(data,nx,ns,x0,t0,pol,o.jump,jump0,o.minAmp,o.gate);
-  const out=new Float32Array(nx).fill(NaN),ds=o.raw?data:gtSOS(data,nx,ns,3),ts=gtSnap(ds,ns,x0,t0,jump0,pol);
+  const T0=performance.now();
+  if((o.m||trkMethod())==='classic'){const r=trackLine(data,nx,ns,x0,t0,pol,o.jump,jump0,o.minAmp,o.gate);TRKT.fo+=performance.now()-T0;TRKT.n++;return r}
+  const out=new Float32Array(nx).fill(NaN),ds=o.raw?data:gtSOS(data,nx,ns,3),T1=performance.now(),ts=gtSnap(ds,ns,x0,t0,jump0,pol);
   if(isNaN(ts))return out;
   const op={jump:2,minCorr:Math.max(0.3,o.gate||0.7),curv:1.5},a=gtTrackDir(ds,nx,ns,x0,ts,pol,1,op),b=gtTrackDir(ds,nx,ns,x0,ts,pol,-1,op);
   /* SOS smears a fault edge by one trace: drop the last pick of a run that was stopped by the gate (not by the section edge) */
   for(const [q,dir] of [[a,1],[b,-1]]){let e=x0;for(let x=x0;x>=0&&x<nx&&!isNaN(q[x]);x+=dir)e=x;if(e!==x0&&e>0&&e<nx-1)q[e]=NaN}
   for(let x=0;x<nx;x++)out[x]=!isNaN(a[x])?a[x]:b[x];
+  TRKT.sm+=T1-T0;TRKT.fo+=performance.now()-T1;TRKT.n++;
   return out}
+function trkTimeNote(){return TRKT.n?' Per section: smoothing '+Math.round(TRKT.sm/TRKT.n)+' ms, follower '+Math.round(TRKT.fo/TRKT.n)+' ms ('+TRKT.n+' section(s), dip and similarity passes use the GPU when available).':''}
 function trackSection(xi,tms){
   const s=S.segy,it=S.items[S.sel];
   if(!it||it.kind!=='horizon'){status('Select a horizon first (or add one).');return}
@@ -2705,7 +2709,7 @@ function trackSection(xi,tms){
   status(n?'Auto-track: '+n+' picks added to '+it.name+' ('+(pol>0?'peak':'trough')+').':'Auto-track found no peak/trough near the seed. Click closer to a bright or dark event.');
   return n}
 async function track3D(il0,xl0,tms){
-  const s=S.segy,it=S.items[S.sel];
+  const s=S.segy,it=S.items[S.sel];TRKT.sm=0;TRKT.fo=0;TRKT.n=0;
   if(!it||it.kind!=='horizon'){status('Select a horizon first (or add one).');return}
   if(S.type!=='il'){status('For 3D tracking, switch to an Inline section and seed there.');return}
   const o=trkOpts(),di=Math.max(1,+$('trkStepIL').value||1),prev=it.points.slice();
@@ -2726,7 +2730,7 @@ async function track3D(il0,xl0,tms){
       add(i,arr);ref=arr;status('Auto-track 3D: inline '+ilNum(i)+', '+n+' picks...');
       await new Promise(r=>setTimeout(r,0))}}
   S.undo.push({op:'snapshot',item:it,prev});afterEdit();
-  status('Auto-track 3D done: '+n+' picks on '+it.name+'. Open the Map or 3D tab to see the gridded horizon.');
+  status('Auto-track 3D done: '+n+' picks on '+it.name+'. Open the Map or 3D tab to see the gridded horizon.'+trkTimeNote());window.TRKTIME={sm:TRKT.sm,fo:TRKT.fo,n:TRKT.n};
   return n}
 /* M2: training lines. A line = an inline or crossline with at least TRN_MIN picks of the selected horizon. Held-out lines are never used for training. */
 const TRN_MIN=8;S.heldOut=S.heldOut||new Set();
