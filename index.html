@@ -145,6 +145,7 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="row"><label>Min amplitude (% of clip)</label><input type="number" id="trkMin" value="10" min="0" max="100" style="width:56px"></div>
     <div class="row"><label>Keep every Nth trace</label><input type="number" id="trkStrideXL" value="2" min="1" style="width:56px"></div>
     <div class="row"><label>3D: every Nth inline</label><input type="number" id="trkStepIL" value="2" min="1" style="width:56px"></div>
+    <div class="row"><label>Method</label><select id="trkMethod" title="Gated+SOS: smooths along the dip first, then follows the event only while the waveform keeps matching, and stops where it does not (best on the F3 frozen-block test). Classical: the older follower."><option value="gsos" selected>Gated + SOS (default)</option><option value="classic">Classical</option></select></div>
     <div class="row"><label>Stop at faults (min corr %)</label><input type="number" id="trkGate" value="70" min="0" max="100" style="width:56px" title="Tracking stops where the trace-to-trace correlation of the waveform around the tracked time drops below this, for example across a fault. 0 = never stop."></div>
     <div class="row"><button id="trkHold">Hold-out check</button></div>
     <div class="hint" id="trkHoldRes"></div>
@@ -2679,11 +2680,22 @@ function seedAt(e){
   if(xi<0||xi>=S.sec.nx||ti<0||ti>S.segy.ns-1)return null;return {xi,tms:ti*S.segy.dt+fsh(xi),idx:xi}}
 function trkOpts(){return {jump:Math.max(1,+$('trkJump').value||4),minAmp:S.clip*(+$('trkMin').value||0)/100,stride:Math.max(1,+$('trkStrideXL').value||1),gate:Math.max(0,Math.min(100,+$('trkGate').value||0))/100}}
 function putPick(it,p){const o=it.points.findIndex(q=>q.il===p.il&&q.xl===p.xl);if(o>=0)it.points[o]=p;else it.points.push(p)}
+/* Auto-track method: gated+SOS (default) or classical. Gated+SOS = structure-oriented smoothing, then correlation-gated following that STOPS where the waveform stops matching (no guess through faults). */
+function trkMethod(){const e=document.getElementById('trkMethod');return e?e.value:'gsos'}
+function trkSeedTrack(data,nx,ns,x0,t0,pol,jump0,o){
+  if(trkMethod()==='classic')return trackLine(data,nx,ns,x0,t0,pol,o.jump,jump0,o.minAmp,o.gate);
+  const out=new Float32Array(nx).fill(NaN),ds=gtSOS(data,nx,ns,3),ts=gtSnap(ds,ns,x0,t0,jump0,pol);
+  if(isNaN(ts))return out;
+  const op={jump:2,minCorr:Math.max(0.3,o.gate||0.7),curv:1.5},a=gtTrackDir(ds,nx,ns,x0,ts,pol,1,op),b=gtTrackDir(ds,nx,ns,x0,ts,pol,-1,op);
+  /* SOS smears a fault edge by one trace: drop the last pick of a run that was stopped by the gate (not by the section edge) */
+  for(const [q,dir] of [[a,1],[b,-1]]){let e=x0;for(let x=x0;x>=0&&x<nx&&!isNaN(q[x]);x+=dir)e=x;if(e!==x0&&e>0&&e<nx-1)q[e]=NaN}
+  for(let x=0;x<nx;x++)out[x]=!isNaN(a[x])?a[x]:b[x];
+  return out}
 function trackSection(xi,tms){
   const s=S.segy,it=S.items[S.sel];
   if(!it||it.kind!=='horizon'){status('Select a horizon first (or add one).');return}
   const d=S.sec,o=trkOpts(),t0=tms/s.dt,pol=d.data[xi*s.ns+Math.round(t0)]>=0?1:-1;
-  const arr=trackLine(d.data,d.nx,s.ns,xi,t0,pol,o.jump,Math.max(o.jump,6),o.minAmp,o.gate);
+  const arr=trkSeedTrack(d.data,d.nx,s.ns,xi,t0,pol,Math.max(o.jump,6),o);
   const prev=it.points.slice();let n=0;
   for(let x=0;x<d.nx;x++){if(isNaN(arr[x])||(x%o.stride!==0&&x!==xi))continue;
     const p={t:Math.round(arr[x]*s.dt*10)/10,stick:0};if(S.type==='il'){p.il=ilNum(S.k);p.xl=xlNum(x)}else{p.xl=xlNum(S.k);p.il=ilNum(x)}putPick(it,p);n++}
@@ -2696,7 +2708,7 @@ async function track3D(il0,xl0,tms){
   if(S.type!=='il'){status('For 3D tracking, switch to an Inline section and seed there.');return}
   const o=trkOpts(),di=Math.max(1,+$('trkStepIL').value||1),prev=it.points.slice();
   const sec0=await s.section('il',il0),t0=tms/s.dt,pol=sec0.data[xl0*s.ns+Math.round(t0)]>=0?1:-1;
-  const seedArr=trackLine(sec0.data,s.nXL,s.ns,xl0,t0,pol,o.jump,Math.max(o.jump,6),o.minAmp,o.gate);
+  const seedArr=trkSeedTrack(sec0.data,s.nXL,s.ns,xl0,t0,pol,Math.max(o.jump,6),o);
   if(!seedArr.some(v=>!isNaN(v))){status('Auto-track found no peak/trough near the seed.');return}
   let n=0;
   const add=(i,arr)=>{for(let x=0;x<s.nXL;x++){if(isNaN(arr[x])||x%o.stride!==0)continue;putPick(it,{il:ilNum(i),xl:xlNum(x),t:Math.round(arr[x]*s.dt*10)/10,stick:0});n++}};
@@ -2706,7 +2718,7 @@ async function track3D(il0,xl0,tms){
       let x0=-1,bd=1e9;for(let x=0;x<s.nXL;x++)if(!isNaN(ref[x])&&Math.abs(x-xl0)<bd){bd=Math.abs(x-xl0);x0=x}
       if(x0<0)break;
       const sec=await s.section('il',i);
-      const arr=trackLine(sec.data,s.nXL,s.ns,x0,ref[x0],pol,o.jump,Math.min(12,o.jump*Math.max(1,di)),o.minAmp,o.gate);
+      const arr=trkSeedTrack(sec.data,s.nXL,s.ns,x0,ref[x0],pol,Math.min(12,o.jump*Math.max(1,di)),o);
       if(!arr.some(v=>!isNaN(v)))break;
       add(i,arr);ref=arr;status('Auto-track 3D: inline '+ilNum(i)+', '+n+' picks...');
       await new Promise(r=>setTimeout(r,0))}}
@@ -2743,7 +2755,7 @@ async function trackHoldout(){
   const seedIl=ils[Math.floor(ils.length/2)],sp=byIl[seedIl][Math.floor(byIl[seedIl].length/2)];
   const seedXl=Math.round((sp.xl-s.xl0)/s.xlStep),o=trkOpts();
   const sec0=await s.section('il',seedIl),t0=sp.t/s.dt,pol=sec0.data[seedXl*s.ns+Math.round(t0)]>=0?1:-1;
-  const seedArr=trackLine(sec0.data,s.nXL,s.ns,seedXl,t0,pol,o.jump,Math.max(o.jump,6),o.minAmp,o.gate);
+  const seedArr=trkSeedTrack(sec0.data,s.nXL,s.ns,seedXl,t0,pol,Math.max(o.jump,6),o);
   if(!seedArr.some(v=>!isNaN(v))){res.textContent='Tracker found no event near the seed pick.';return null}
   const arrs={};arrs[seedIl]=seedArr;
   for(const dir of [1,-1]){let ref=seedArr;
@@ -2751,7 +2763,7 @@ async function trackHoldout(){
       let x0=-1,bd=1e9;for(let x=0;x<s.nXL;x++)if(!isNaN(ref[x])&&Math.abs(x-seedXl)<bd){bd=Math.abs(x-seedXl);x0=x}
       if(x0<0)break;
       const sec=await s.section('il',i);
-      const arr=trackLine(sec.data,s.nXL,s.ns,x0,ref[x0],pol,o.jump,12,o.minAmp,o.gate);
+      const arr=trkSeedTrack(sec.data,s.nXL,s.ns,x0,ref[x0],pol,12,o);
       if(!arr.some(v=>!isNaN(v)))break;arrs[i]=arr;
       await new Promise(r=>setTimeout(r,0))}}
   const errs=[];let missing=0;
