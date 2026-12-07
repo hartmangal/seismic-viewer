@@ -145,6 +145,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="row"><label>Min amplitude (% of clip)</label><input type="number" id="trkMin" value="10" min="0" max="100" style="width:56px"></div>
     <div class="row"><label>Keep every Nth trace</label><input type="number" id="trkStrideXL" value="2" min="1" style="width:56px"></div>
     <div class="row"><label>3D: every Nth inline</label><input type="number" id="trkStepIL" value="2" min="1" style="width:56px"></div>
+    <div class="row"><label>3D method</label><select id="trk3dMethod" title="Auto-track 3D only. Same as Method: uses the Method choice above (default). Fast (classical): the older, much faster follower for 3D, whatever Method says."><option value="same" selected>Same as Method (default)</option><option value="fast">Fast (classical)</option></select></div>
+    <div class="row"><label>3D smoothing</label><select id="trkSos2" title="Gated+SOS in 3D smooths every tracked inline (default, best quality). Every 2nd inline: the other tracked inlines are followed with the same gating but without smoothing, about twice as fast."><option value="1" selected>Every inline (default)</option><option value="2">Every 2nd inline (faster)</option></select></div>
     <div class="row"><label>Method</label><select id="trkMethod" title="Gated+SOS: smooths along the dip first, then follows the event only while the waveform keeps matching, and stops where it does not (best on the F3 frozen-block test). Classical: the older follower."><option value="gsos" selected>Gated + SOS (default)</option><option value="classic">Classical</option></select></div>
     <div class="row"><label>Stop at faults (min corr %)</label><input type="number" id="trkGate" value="70" min="0" max="100" style="width:56px" title="Tracking stops where the trace-to-trace correlation of the waveform around the tracked time drops below this, for example across a fault. 0 = never stop."></div>
     <div class="row"><button id="trkHold">Hold-out check</button></div>
@@ -2683,8 +2685,8 @@ function putPick(it,p){const o=it.points.findIndex(q=>q.il===p.il&&q.xl===p.xl);
 /* Auto-track method: gated+SOS (default) or classical. Gated+SOS = structure-oriented smoothing, then correlation-gated following that STOPS where the waveform stops matching (no guess through faults). */
 function trkMethod(){const e=document.getElementById('trkMethod');return e?e.value:'gsos'}
 function trkSeedTrack(data,nx,ns,x0,t0,pol,jump0,o){
-  if(trkMethod()==='classic')return trackLine(data,nx,ns,x0,t0,pol,o.jump,jump0,o.minAmp,o.gate);
-  const out=new Float32Array(nx).fill(NaN),ds=gtSOS(data,nx,ns,3),ts=gtSnap(ds,ns,x0,t0,jump0,pol);
+  if((o.m||trkMethod())==='classic')return trackLine(data,nx,ns,x0,t0,pol,o.jump,jump0,o.minAmp,o.gate);
+  const out=new Float32Array(nx).fill(NaN),ds=o.raw?data:gtSOS(data,nx,ns,3),ts=gtSnap(ds,ns,x0,t0,jump0,pol);
   if(isNaN(ts))return out;
   const op={jump:2,minCorr:Math.max(0.3,o.gate||0.7),curv:1.5},a=gtTrackDir(ds,nx,ns,x0,ts,pol,1,op),b=gtTrackDir(ds,nx,ns,x0,ts,pol,-1,op);
   /* SOS smears a fault edge by one trace: drop the last pick of a run that was stopped by the gate (not by the section edge) */
@@ -2707,6 +2709,7 @@ async function track3D(il0,xl0,tms){
   if(!it||it.kind!=='horizon'){status('Select a horizon first (or add one).');return}
   if(S.type!=='il'){status('For 3D tracking, switch to an Inline section and seed there.');return}
   const o=trkOpts(),di=Math.max(1,+$('trkStepIL').value||1),prev=it.points.slice();
+  const m3=$('trk3dMethod')?$('trk3dMethod').value:'same',ev2=$('trkSos2')?$('trkSos2').value==='2':false;if(m3==='fast')o.m='classic';let cnt3=0;const oRaw=Object.assign({},o,{raw:true});
   const sec0=await s.section('il',il0),t0=tms/s.dt,pol=sec0.data[xl0*s.ns+Math.round(t0)]>=0?1:-1;
   const seedArr=trkSeedTrack(sec0.data,s.nXL,s.ns,xl0,t0,pol,Math.max(o.jump,6),o);
   if(!seedArr.some(v=>!isNaN(v))){status('Auto-track found no peak/trough near the seed.');return}
@@ -2718,7 +2721,7 @@ async function track3D(il0,xl0,tms){
       let x0=-1,bd=1e9;for(let x=0;x<s.nXL;x++)if(!isNaN(ref[x])&&Math.abs(x-xl0)<bd){bd=Math.abs(x-xl0);x0=x}
       if(x0<0)break;
       const sec=await s.section('il',i);
-      const arr=trkSeedTrack(sec.data,s.nXL,s.ns,x0,ref[x0],pol,Math.min(12,o.jump*Math.max(1,di)),o);
+      cnt3++;const arr=trkSeedTrack(sec.data,s.nXL,s.ns,x0,ref[x0],pol,Math.min(12,o.jump*Math.max(1,di)),(ev2&&cnt3%2===0)?oRaw:o);
       if(!arr.some(v=>!isNaN(v)))break;
       add(i,arr);ref=arr;status('Auto-track 3D: inline '+ilNum(i)+', '+n+' picks...');
       await new Promise(r=>setTimeout(r,0))}}
