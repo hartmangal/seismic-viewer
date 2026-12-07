@@ -148,6 +148,8 @@ canvas{position:absolute;inset:0;width:100%;height:100%}
     <div class="row"><label>Stop at faults (min corr %)</label><input type="number" id="trkGate" value="70" min="0" max="100" style="width:56px" title="Tracking stops where the trace-to-trace correlation of the waveform around the tracked time drops below this, for example across a fault. 0 = never stop."></div>
     <div class="row"><button id="trkHold">Hold-out check</button></div>
     <div class="hint" id="trkHoldRes"></div>
+    <div class="row" style="margin-top:8px"><button id="trnList">Training lines</button><button id="trnExport">Export labels</button></div>
+    <div class="hint" id="trnBody">Pick a horizon on several inlines and crosslines, then tap Training lines. Tick lines to hold out: the learner never trains on them, they are used only to score it.</div>
     <div class="hint">Auto-track: select a horizon, pick the tool, click a seed on a peak or trough. It follows the same peak/trough to both sides and stops where the amplitude is weak or the event jumps more than the limit (for example at a fault). 3D version repeats this inline after inline and builds the horizon map.</div>
     <div class="row" style="margin-top:6px"><button id="undo"></button><button id="fit"></button></div>
     <div class="hint" id="toolHint"></div>
@@ -2463,6 +2465,214 @@ function trackLine(data,nx,ns,x0,t0,pol,jump,jump0,minAmp,minCorr){
     const tsn=snap(x,tp,2);const t=isNaN(tsn)?tp:tsn;
     out[x]=t;prev=t;px0=x}}
   return out}
+/* ===== confidence-gated, multi-direction event tracking (RGT / horizon contours) =====
+   Rule: where tracking is uncertain (waveform correlation low, or path curvature jumps) the path STOPS: no guess, no interpolation.
+   A gap is filled only by going around it through the orthogonal section (crossline tie to a neighbour inline, track there,
+   tie back, track back into the gap) and only if the loop closes (the way back lands on the known path within 1.5 samples). */
+function gtSnap(data,ns,x,tp,j,pol){const base=x*ns,lo=Math.max(1,Math.round(tp-j)),hi=Math.min(ns-2,Math.round(tp+j));let best=-1,bd=1e9;
+ for(let i=lo;i<=hi;i++){const a=data[base+i-1],b=data[base+i],c=data[base+i+1];
+  if(pol>0?(b>a&&b>=c):(b<a&&b<=c)){const d=Math.abs(i-tp);if(d<bd){bd=d;best=i}}}
+ if(best<0)return NaN;
+ const a=data[base+best-1],b=data[base+best],c=data[base+best+1],den=a-2*b+c,off=den!==0?0.5*(a-c)/den:0;
+ return best+Math.max(-0.5,Math.min(0.5,off))}
+function gtTrackDir(data,nx,ns,x0,t0,pol,dir,o){
+ const jump=o.jump||2,minCorr=o.minCorr||0.7,curv=o.curv||1.5,out=new Float32Array(nx).fill(NaN);
+ out[x0]=t0;let prev=t0,px0=x0,d1=0,n=0;
+ for(let x=x0+dir;x>=0&&x<nx;x+=dir){
+  let bl=0,bc=-2;for(let l=-jump;l<=jump;l++){const u=prev+l;if(u<7||u>ns-8)continue;const cc=trackCorr(data,ns,px0,prev,x,u,6);if(cc>bc){bc=cc;bl=l}}
+  if(bc<minCorr)break;
+  let t=gtSnap(data,ns,x,prev+bl,2,pol);if(isNaN(t)){if(o.fb!==false&&bc>=(o.fbCorr||0.9))t=prev+bl;else break}
+  const dd=t-prev;if(n>=2&&Math.abs(dd-d1)>curv)break;
+  out[x]=t;d1=dd;prev=t;px0=x;n++}
+ return out}
+function gtGateArr(data,ns,arr,minCorr,curv,minRun){
+ const nx=arr.length,out=new Float32Array(arr);
+ for(let x=1;x<nx;x++){if(isNaN(out[x]))continue;
+  if(isNaN(out[x-1])&&!isNaN(arr[x-1]))continue;
+  if(!isNaN(arr[x-1])&&!isNaN(out[x-1])){
+   if(trackCorr(data,ns,x-1,out[x-1],x,out[x],6)<minCorr){out[x]=NaN;continue}
+   if(x>=2&&!isNaN(out[x-2])&&Math.abs(out[x]-2*out[x-1]+out[x-2])>curv){out[x]=NaN}}}
+ let x=0;while(x<nx){if(isNaN(out[x])){x++;continue}let e=x;while(e<nx&&!isNaN(out[e]))e++;if(e-x<minRun)for(let q=x;q<e;q++)out[q]=NaN;x=e}
+ return out}
+function gtTie(dat,lo,hi,ns,xc,kFrom,tFrom,kTo,pol){
+ const n=hi-lo+1,buf=new Float32Array(n*ns);
+ for(let i=lo;i<=hi;i++)buf.set(dat[i].subarray(xc*ns,xc*ns+ns),(i-lo)*ns);
+ const dir=kTo>kFrom?1:-1;
+ const a=gtTrackDir(buf,n,ns,kFrom-lo,tFrom,pol,dir,{jump:3,minCorr:0.6,curv:3});
+ return a[kTo-lo]}
+async function gtFill(segy,k,ev,dataK,opt){
+ opt=opt||{};const nx=segy.nXL,ns=segy.ns,W=opt.W||3,passes=opt.passes||3,CL=opt.closure||1.5;
+ const nb=[];for(let d=1;d<=W;d++){if(k-d>=0)nb.push(k-d);if(k+d<segy.nIL)nb.push(k+d)}
+ const dat={};dat[k]=dataK;let lo=k,hi=k;for(const j of nb){dat[j]=(await segy.section('il',j)).data;if(opt.soc)dat[j]=gtSOS(dat[j],nx,ns,opt.socH);lo=Math.min(lo,j);hi=Math.max(hi,j)}
+ const st={filled:0,rejected:0,tried:0,closure:[],sectionsUsed:nb.length};
+ for(let p=0;p<passes;p++){let changed=0;
+  for(const e of ev){const arr=e.arr;
+   const bounds=[];for(let x=0;x<nx;x++){if(isNaN(arr[x]))continue;if(x<nx-1&&isNaN(arr[x+1]))bounds.push([x,1]);if(x>0&&isNaN(arr[x-1]))bounds.push([x,-1])}
+   for(const [xa,d] of bounds){
+    if(!isNaN(arr[xa+d]))continue;
+    for(const j of nb){st.tried++;
+     const tj=gtTie(dat,lo,hi,ns,xa,k,arr[xa],j,e.pol);if(isNaN(tj))continue;
+     const aj=gtTrackDir(dat[j],nx,ns,xa,tj,e.pol,d,opt);
+     let xf=-1;for(let x=xa+d;x>=0&&x<nx;x+=d){if(isNaN(aj[x]))break;xf=x;if(!isNaN(arr[x]))break}
+     if(xf<0||Math.abs(xf-xa)<4){continue}
+     const tk=gtTie(dat,lo,hi,ns,xf,j,aj[xf],k,e.pol);if(isNaN(tk))continue;
+     if(!isNaN(arr[xf])&&Math.abs(tk-arr[xf])>CL){st.rejected++;continue}
+     const back=gtTrackDir(dataK,nx,ns,xf,tk,e.pol,-d,opt);
+     const tb=back[xa];if(isNaN(tb)||Math.abs(tb-arr[xa])>CL){st.rejected++;continue}
+     st.closure.push(Math.abs(tb-arr[xa]));
+     for(let x=xa+d;x!==xf+d;x+=d){if(isNaN(arr[x])&&!isNaN(back[x])){arr[x]=back[x];st.filled++;changed++}}
+     break}}}
+  if(!changed)break}
+ return st}
+function gtEvents(dataK,nx,ns,o){
+ o=o||{};const R=grgtEvents(dataK,nx,ns,null,{});
+ const ev=[];for(const p of R.paths){const arr=gtGateArr(dataK,ns,p.arr,o.minCorr||0.7,o.curv||1.5,o.minRun||12);
+  let n=0,t0=-1;for(let x=0;x<nx;x++)if(!isNaN(arr[x])){n++;if(t0<0)t0=x}
+  if(n<o.minRun||n<12)continue;
+  ev.push({arr,pol:dataK[t0*ns+Math.round(arr[t0])]>=0?1:-1,v:p.v})}
+ return ev}
+function gtCover(ev,nx){let v=0,mx=0;for(const e of ev){for(let x=0;x<nx;x++)if(!isNaN(e.arr[x]))v++}return v}
+function gtGapCount(ev,nx){let g=0;for(const e of ev){let first=-1,last=-1;for(let x=0;x<nx;x++)if(!isNaN(e.arr[x])){if(first<0)first=x;last=x}
+ let ing=false;for(let x=first;x<=last;x++){if(isNaN(e.arr[x])){if(!ing){g++;ing=true}}else ing=false}}return g}
+/* structure-oriented smoothing: average each sample with its neighbours along the local dip (dip-steered), weights fall with the
+   running product of trace-to-trace similarity, so the averaging stops at faults and truncations instead of smearing them */
+function gtSOS(data,nx,ns,H){
+ H=H||3;const F=grgtDip2(data,nx,ns),dip=F.dip,cf=gpuAttr('sim',data,nx,ns);
+ const out=new Float32Array(nx*ns);
+ const at=(x,tt)=>{const i=Math.floor(tt),f=tt-i;if(i<0||i+1>=ns)return NaN;return data[x*ns+i]*(1-f)+data[x*ns+i+1]*f};
+ for(let x=0;x<nx;x++)for(let y=0;y<ns;y++){
+  let s=data[x*ns+y],w=1;
+  for(const dir of [1,-1]){let tt=y,wt=1,xx=x;
+   for(let j=1;j<=H;j++){
+    const xs=dir>0?xx:xx-1;if(xs<0||xs>=nx-1)break;
+    const ti=Math.max(0,Math.min(ns-1,Math.round(tt)));
+    const c=Math.max(0,Math.min(1,cf[xs*ns+ti]));wt*=c*c;if(wt<0.02)break;
+    tt+=dir*dip[xs*ns+ti];xx+=dir;
+    const v=at(xx,tt);if(isNaN(v))break;
+    s+=wt*v;w+=wt}}
+  out[x*ns+y]=s/w}
+ return out}
+/* lower-confidence bridging of closed gaps (both ends known). Class 2: tracked from both ends with a lower gate and the two tracks meet.
+   Class 3: dip-field integration from both ends agrees at mid-gap (interpolated, weakest). Anything else stays blank. */
+function gtBridge(dataK,ev,nx,ns,opt){
+ opt=opt||{};const F=grgtDip2(dataK,nx,ns),dip=F.dip,st={gaps:0,c2:0,c3:0,left:0,s2:0,s3:0,maxDrift:0,driftSum:0};
+ const lowO={jump:3,minCorr:opt.lowCorr||0.4,curv:opt.lowCurv||4},MAXG=opt.maxGap||160,TOL=opt.tol||3;
+ const integ=(a,ta,dir,n)=>{const o=new Float32Array(n+1);let tt=ta;o[0]=tt;for(let j=1;j<=n;j++){const xs=dir>0?a+j-1:a-j;if(xs<0||xs>=nx)return null;const ti=Math.max(0,Math.min(ns-1,Math.round(tt)));tt+=dir*dip[xs*ns+ti];o[j]=tt}return o};
+ for(const e of ev){const arr=e.arr;e.conf=new Uint8Array(nx);for(let x=0;x<nx;x++)if(!isNaN(arr[x]))e.conf[x]=1;
+  let x=0;while(x<nx){if(isNaN(arr[x])){x++;continue}
+   let y=x+1;if(y<nx&&isNaN(arr[y])){let b=y;while(b<nx&&isNaN(arr[b]))b++;
+    if(b<nx){const a=x,len=b-a-1;st.gaps++;
+     if(len>MAXG){st.left++;x=b;continue}
+     const fw=gtTrackDir(dataK,nx,ns,a,arr[a],e.pol,1,lowO),bw=gtTrackDir(dataK,nx,ns,b,arr[b],e.pol,-1,lowO);
+     let xf=a;for(let q=a+1;q<b;q++){if(isNaN(fw[q]))break;xf=q}
+     let xb=b;for(let q=b-1;q>a;q--){if(isNaN(bw[q]))break;xb=q}
+     if(xf>=xb-1){let ok=true;for(let q=xb;q<=xf;q++){if(Math.abs(fw[q]-bw[q])>2)ok=false}
+      if(ok){const m=Math.floor((xf+xb)/2);for(let q=a+1;q<b;q++){arr[q]=q<=m?fw[q]:bw[q];e.conf[q]=2}st.c2++;st.s2+=len;x=b;continue}}
+     const pa=integ(a,arr[a],1,len+1),pb=integ(b,arr[b],-1,len+1);
+     if(pa&&pb){let drift=0;for(let j=1;j<=len;j++){const q=a+j;const d=Math.abs(pa[j]-pb[b-q]);if(d>drift)drift=d}
+      const mid=Math.abs(pa[Math.ceil(len/2)]-pb[b-(a+Math.ceil(len/2))]);
+      if(mid<=TOL&&Math.abs(pa[len+1]-arr[b])<=TOL*2){
+       for(let j=1;j<=len;j++){const q=a+j,w=j/(len+1);arr[q]=pa[j]*(1-w)+pb[b-q]*w;e.conf[q]=3}
+       st.c3++;st.s3+=len;st.driftSum+=mid;st.maxDrift=Math.max(st.maxDrift,mid);x=b;continue}}
+     st.left++;x=b;continue}}
+   x=y}}
+ return st}
+/* open-ended extension into quiet zones (separate, lowest-confidence layer, class 4). Seeded from the measured end of a long run (>= 40 traces),
+   continued ONLY by integrating the dip field (no waveform pick), stopped when dip confidence falls, at another event, or after maxLen traces.
+   Reports how much of the extension still has waveform support (adjacent-trace correlation > 0.3). */
+function gtExtend(dataK,ev,nx,ns,opt){
+ opt=opt||{};const F=grgtDip2(dataK,nx,ns),dip=F.dip,cf=gpuAttr('sim',dataK,nx,ns);
+ const L=opt.extLen||150,cmin=opt.extConf||0.25,occ=new Int16Array(nx*ns).fill(-1);
+ ev.forEach((e,id)=>{if(!e.conf){e.conf=new Uint8Array(nx);for(let x=0;x<nx;x++)if(!isNaN(e.arr[x]))e.conf[x]=1}
+  for(let x=0;x<nx;x++){if(isNaN(e.arr[x]))continue;const r=Math.round(e.arr[x]);for(let k=-1;k<=1;k++)if(r+k>=0&&r+k<ns)occ[x*ns+r+k]=id}});
+ const st={tips:0,samples:0,supported:0,corrSum:0,stopConf:0,stopHit:0,stopLen:0,stopEdge:0};
+ ev.forEach((e,id)=>{const arr=e.arr;
+  const runs=[];let x=0;while(x<nx){if(isNaN(arr[x])){x++;continue}let b=x;while(b<nx&&!isNaN(arr[b]))b++;runs.push([x,b-1]);x=b}
+  for(const [r0,r1] of runs){if(r1-r0+1<40)continue;
+   for(const dir of [1,-1]){const a=dir>0?r1:r0;if(a+dir<0||a+dir>=nx)continue;if(!isNaN(arr[a+dir]))continue;
+    let tt=arr[a],xx=a,px0=a,pt=tt,n=0;const fill=[];let why='len';
+    for(let j=1;j<=L;j++){const xs=dir>0?xx:xx-1;if(xs<0||xs>=nx-1){why='edge';break}
+     const ti=Math.max(0,Math.min(ns-1,Math.round(tt)));if(cf[xs*ns+ti]<cmin){why='conf';break}
+     tt+=dir*dip[xs*ns+ti];xx+=dir;if(tt<7||tt>ns-8){why='edge';break}
+     if(!isNaN(arr[xx]))break;
+     const r=Math.round(tt);let hit=false;for(let k=-1;k<=1;k++){const o=occ[xx*ns+r+k];if(o>=0&&o!==id)hit=true}
+     if(hit){why='hit';break}
+     fill.push([xx,tt])}
+    if(fill.length<5)continue;
+    let prevT=arr[a],prevX=a,sup=0,cs=0;
+    for(const [fx,ft] of fill){arr[fx]=ft;e.conf[fx]=4;const r=Math.round(ft);for(let k=-1;k<=1;k++)if(r+k>=0&&r+k<ns)occ[fx*ns+r+k]=id;
+     const c=trackCorr(dataK,ns,prevX,prevT,fx,ft,6);cs+=c;if(c>0.3)sup++;prevT=ft;prevX=fx}
+    st.tips++;st.samples+=fill.length;st.supported+=sup;st.corrSum+=cs;
+    if(why==='conf')st.stopConf++;else if(why==='hit')st.stopHit++;else if(why==='edge')st.stopEdge++;else st.stopLen++}}});
+ return st}
+async function gtCompute(segy,k,dataK,opt){
+ const nx=segy.nXL,ns=segy.ns;opt=opt||{};
+ const rawK=dataK;if(opt.soc)dataK=gtSOS(dataK,nx,ns,opt.socH);opt.rawK=rawK;
+ const ev=gtEvents(dataK,nx,ns,opt);const c0=gtCover(ev,nx),g0=gtGapCount(ev,nx);
+ let st=null;if(opt.fill!==false&&segy.nIL>1)st=await gtFill(segy,k,ev,dataK,opt);
+ const c1=gtCover(ev,nx),g1=gtGapCount(ev,nx);let bs=null;if(opt.bridge){const g=gtBridge(dataK,ev,nx,ns,opt);bs=g}for(const e of ev)if(!e.conf){e.conf=new Uint8Array(nx);for(let x=0;x<nx;x++)if(!isNaN(e.arr[x]))e.conf[x]=1}let xs=null;if(opt.ext)xs=gtExtend(dataK,ev,nx,ns,opt);const c2=gtCover(ev,nx),g2=gtGapCount(ev,nx);
+ return {ev,k,nx,ns,stats:{events:ev.length,cover0:c0,cover1:c1,gaps0:g0,gaps1:g1,fill:st,bridge:bs,ext:xs,cover2:c2,gaps2:g2}}}
+/* fault ridge map + offset check (inline sections). A ridge of low trace-to-trace similarity is accepted as a fault only if reflectors are
+   displaced across it (a coherence ridge alone gave false positives on F3). Marks only; does not change the tracked events. */
+function gtCohRidge(a,b,nx,ns,sh){const out=new Float32Array(nx*ns).fill(1),w=6;
+ for(let x=0;x<nx;x++){const xb=b?x:x+1;if(!b&&x>=nx-1)continue;const B=b||a;
+  for(let t=w;t<ns-w;t++){let best=-1;for(let s=-sh;s<=sh;s++){if(t+s<w||t+s>=ns-w)continue;let ab=0,aa=0,bb=0;
+    for(let k=-w;k<=w;k++){const u=a[x*ns+t+k],v=B[xb*ns+t+s+k];ab+=u*v;aa+=u*u;bb+=v*v}
+    const c=ab/Math.sqrt(aa*bb+1e-9);if(c>best)best=c}
+   out[x*ns+t]=best}}
+ return out}
+function gtShiftAcross(d,nx,ns,xa,xb,scale){const res=[];const wl=Math.round(31*scale),st=Math.round(22*scale),lg=Math.round(14*scale);
+ for(let s0=Math.round(80*scale);s0<Math.round(260*scale);s0+=st){let best=-2,bl=0;
+  for(let l=-lg;l<=lg;l++){if(s0+l<0||s0+l+wl>ns)continue;let ab=0,aa=0,bb=0;for(let k=0;k<wl;k++){const u=d[xa*ns+s0+k],v=d[xb*ns+s0+l+k];ab+=u*v;aa+=u*u;bb+=v*v}
+   const c=ab/Math.sqrt(aa*bb+1e-9);if(c>best){best=c;bl=l}}
+  res.push([best,bl])}
+ return res}
+function gtFaultMarks(dataK,dataN,nx,ns,dt){
+ const sc=4/dt,t0=Math.round(75*sc),t1=Math.min(ns-8,Math.round(250*sc));
+ const cx=gtCohRidge(dataK,null,nx,ns,Math.max(2,Math.round(3*sc))),ci=dataN?gtCohRidge(dataK,dataN,nx,ns,Math.max(2,Math.round(3*sc))):null;
+ const F=new Float32Array(nx);for(let x=0;x<nx;x++){let n=0,c=0;for(let t=t0;t<t1;t++){const v=Math.min(cx[x*ns+t],ci?ci[x*ns+t]:1);n++;if(v<0.5)c++}F[x]=n?c/n:0}
+ const S2=new Float32Array(nx);for(let x=0;x<nx;x++){let s=0,n=0;for(let j=-2;j<=2;j++){const q=x+j;if(q>=0&&q<nx){s+=F[q];n++}}S2[x]=s/n}
+ const peaks=[];for(let x=12;x<nx-12;x++){if(S2[x]<0.10)continue;let ok=true;for(let j=-15;j<=15;j++){const q=x+j;if(q>=0&&q<nx&&S2[q]>S2[x]){ok=false;break}}if(ok)peaks.push(x)}
+ const marks=[];for(const xc of peaks){if(xc-54<0||xc+54>=nx)continue;
+  const r=gtShiftAcross(dataK,nx,ns,xc-9,xc+9,sc),c1=gtShiftAcross(dataK,nx,ns,xc-54,xc-36,sc),c2=gtShiftAcross(dataK,nx,ns,xc+36,xc+54,sc);
+  let ex=0,fr=0,cr=0;for(let i=0;i<r.length;i++){const e=Math.abs(r[i][1]-(c1[i][1]+c2[i][1])/2)/sc;ex+=e;if(e>=3)fr++;cr+=r[i][0]}
+  ex/=r.length;fr/=r.length;cr/=r.length;
+  marks.push({x:xc,shift:ex,frac:fr,corr:cr,ok:ex>=5&&fr>=0.65&&cr>=0.45,strength:S2[xc]})}
+ return {F:S2,marks}}
+function drawFaultMarks(ctx){
+ const Fm=RGTS.faults;if(!window.GT_FAULT||!Fm||!RGTS.on||Fm.k!==S.k||Fm.nx!==S.sec.nx||S.type!=='il')return;
+ ctx.save();let n=0;ctx.textAlign='center';
+ for(const m of Fm.marks){if(!m.ok)continue;n++;const X=px(m.x),y0=MT+2,y1=cv.clientHeight-8;
+  ctx.setLineDash([9,7]);ctx.lineWidth=6;ctx.strokeStyle='#000';ctx.beginPath();ctx.moveTo(X,y0);ctx.lineTo(X,y1);ctx.stroke();ctx.lineWidth=3;ctx.strokeStyle='#fff';ctx.stroke();ctx.setLineDash([]);
+  for(const [yy,dn] of [[y0+10,1],[y1-10,-1]]){ctx.beginPath();ctx.moveTo(X-13,yy-dn*11);ctx.lineTo(X+13,yy-dn*11);ctx.lineTo(X,yy+dn*11);ctx.closePath();ctx.fillStyle='#fff';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.stroke()}
+  const lab='F'+n;ctx.font='bold 16px system-ui';const w=ctx.measureText(lab).width+12;ctx.fillStyle='#fff';ctx.fillRect(X+16,y0+22,w,24);ctx.lineWidth=2;ctx.strokeStyle='#000';ctx.strokeRect(X+16,y0+22,w,24);ctx.fillStyle='#000';ctx.textAlign='left';ctx.fillText(lab,X+22,y0+40);ctx.textAlign='center'}
+ ctx.font='bold 11px system-ui';const t='FAULTS (low-similarity ridge + reflector offset check): '+n+' accepted. Triangles + dashed line = zone position, not the exact fault trace';
+ ctx.textAlign='right';ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(t,cv.width-8,64);ctx.fillStyle='#fff';ctx.fillText(t,cv.width-8,64);ctx.restore()}
+function drawGatedSec(ctx){
+ const G=RGTS.gt;if(!RGTS.on||!G||!S.sec||G.k!==S.k||G.nx!==S.sec.nx||RGTS.key!==rgtKey())return false;
+ const dt=S.segy.dt,nx=G.nx;ctx.save();let nl=0;
+ G.ev.forEach((e,ei)=>{const major=ei%5===0;ctx.beginPath();const ticks=[];
+  let pen=false,lastX=-1,nv=0;for(let x=0;x<nx;x++)if(!isNaN(e.arr[x]))nv++;
+  for(let x=0;x<nx;x++){if(isNaN(e.arr[x])){pen=false;continue}
+   if(!pen&&lastX>=0&&x-lastX>=10&&nv>=100){ticks.push(lastX);ticks.push(x)}
+   pen=true;lastX=x}
+  const cf=e.conf||new Uint8Array(nx).fill(1);
+  for(const cl of [1,2,3,4]){ctx.beginPath();let any=false;
+   for(let x=0;x<nx;x++){if(isNaN(e.arr[x])||cf[x]!==cl)continue;const X=px(x),Y=py(rowOf(x,e.arr[x]*dt));
+    if(x>0&&!isNaN(e.arr[x-1])){ctx.moveTo(px(x-1),py(rowOf(x-1,e.arr[x-1]*dt)));ctx.lineTo(X,Y)}else{ctx.moveTo(X,Y);ctx.lineTo(X+0.01,Y)}any=true}
+   if(!any)continue;
+   if(cl===1){if(major){ctx.setLineDash([7,5]);ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=1.4;ctx.strokeStyle='#fff';ctx.stroke()}
+    else{ctx.setLineDash([]);ctx.lineWidth=2.4;ctx.strokeStyle='rgba(0,0,0,0.85)';ctx.stroke();ctx.lineWidth=1;ctx.strokeStyle='#fff';ctx.stroke()}}
+   else if(cl===2){ctx.setLineDash([3,3]);ctx.lineWidth=2.4;ctx.strokeStyle='rgba(0,0,0,0.85)';ctx.stroke();ctx.lineWidth=1.1;ctx.strokeStyle='#0ff';ctx.stroke()}
+   else if(cl===4){ctx.setLineDash([10,7]);ctx.lineWidth=2.2;ctx.strokeStyle='rgba(0,0,0,0.85)';ctx.stroke();ctx.lineWidth=1.1;ctx.strokeStyle='#fa0';ctx.stroke()}
+   else{ctx.setLineDash([1,4]);ctx.lineCap='round';ctx.lineWidth=3;ctx.strokeStyle='rgba(0,0,0,0.85)';ctx.stroke();ctx.lineWidth=1.8;ctx.strokeStyle='#f0f';ctx.stroke();ctx.lineCap='butt'}}
+  ctx.setLineDash([]);
+  for(const x of ticks){const t=e.arr[x];if(isNaN(t))continue;const X=px(x),Y=py(rowOf(x,t*dt));ctx.beginPath();ctx.moveTo(X,Y-3);ctx.lineTo(X,Y+3);ctx.lineWidth=2.5;ctx.strokeStyle='#000';ctx.stroke();ctx.lineWidth=1.3;ctx.strokeStyle='#ff0';ctx.stroke()}
+  nl++});
+ const s=G.stats;ctx.font='bold 11px system-ui';ctx.textAlign='right';
+ const t='GATED EVENTS: '+s.events+' tracked events drawn only where tracking is confident; yellow ticks = ends of gaps of 10+ traces on long events (blank = not interpreted). Gaps '+s.gaps0+' \u2192 '+s.gaps1+' after crossline fill'+(s.bridge?'. Cyan dashed = low-gate tracked bridge ('+s.bridge.c2+'), magenta dotted = dip-interpolated, lowest confidence ('+s.bridge.c3+')':'')+(s.ext?'. Orange long-dash = EXTRAPOLATED into quiet zone from measured ends by dip only ('+s.ext.tips+' tips), not measured':'');
+ ctx.lineWidth=3;ctx.strokeStyle='#000';ctx.strokeText(t,cv.width-8,32);ctx.fillStyle='#fff';ctx.fillText(t,cv.width-8,32);
+ ctx.restore();return true}
 function seedAt(e){
   const rect=cv.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
   if(x<ML||y<MT)return null;const xi=Math.round((x-S.view.ox)/S.view.sx-0.5),ti=rowTi(Math.round((x-S.view.ox)/S.view.sx-0.5),(y-S.view.oy)/S.view.sy);
@@ -2503,6 +2713,26 @@ async function track3D(il0,xl0,tms){
   S.undo.push({op:'snapshot',item:it,prev});afterEdit();
   status('Auto-track 3D done: '+n+' picks on '+it.name+'. Open the Map or 3D tab to see the gridded horizon.');
   return n}
+/* M2: training lines. A line = an inline or crossline with at least TRN_MIN picks of the selected horizon. Held-out lines are never used for training. */
+const TRN_MIN=8;S.heldOut=S.heldOut||new Set();
+function trnLines(it){const il=new Map(),xl=new Map();for(const p of it.points){il.set(p.il,(il.get(p.il)||0)+1);xl.set(p.xl,(xl.get(p.xl)||0)+1)}
+ const out=[];for(const [k,n] of il)if(n>=TRN_MIN)out.push({key:'il:'+k,type:'il',num:k,n});for(const [k,n] of xl)if(n>=TRN_MIN)out.push({key:'xl:'+k,type:'xl',num:k,n});
+ out.sort((a,b)=>a.type===b.type?a.num-b.num:(a.type==='il'?-1:1));return out}
+function trnSplit(it){const lines=trnLines(it),held=new Set(lines.filter(l=>S.heldOut.has(l.key)).map(l=>l.key));
+ const train=[],test=[];let shared=0;
+ for(const p of it.points){const ki='il:'+p.il,kx='xl:'+p.xl;const hi=held.has(ki)||held.has(kx);
+  const lineOk=lines.some(l=>l.key===ki||l.key===kx);if(!lineOk)continue;
+  if(hi){test.push(p);if((lines.some(l=>l.key===ki&&!held.has(ki)))||(lines.some(l=>l.key===kx&&!held.has(kx))))shared++}else train.push(p)}
+ return {lines,held,train,test,shared}}
+function trnRender(){const it=S.items[S.sel],el=$('trnBody');if(!it||it.kind!=='horizon'){el.textContent='Select a horizon with picks first.';return null}
+ const r=trnSplit(it);if(!r.lines.length){el.textContent='No line has '+TRN_MIN+' or more picks yet. Pick (or auto-track) along whole inlines and crosslines.';return r}
+ el.textContent='';const h=document.createElement('div');h.textContent=it.name+': '+r.train.length+' picks for training, '+r.test.length+' held out ('+r.held.size+' of '+r.lines.length+' lines).'+(r.shared?' '+r.shared+' held-out picks sit where a training line crosses; they are used only for scoring, never for training.':'');el.appendChild(h);
+ for(const l of r.lines){const lab=document.createElement('label');lab.style.display='block';const cb=document.createElement('input');cb.type='checkbox';cb.checked=S.heldOut.has(l.key);cb.onchange=()=>{cb.checked?S.heldOut.add(l.key):S.heldOut.delete(l.key);autosave();trnRender()};lab.appendChild(cb);lab.appendChild(document.createTextNode(' '+(l.type==='il'?'Inline ':'Crossline ')+l.num+' ('+l.n+' picks)'+(S.heldOut.has(l.key)?' [HELD OUT]':'')));el.appendChild(lab)}
+ return r}
+$('trnList').onclick=()=>{trnRender()};
+$('trnExport').onclick=()=>{const it=S.items[S.sel];if(!it||it.kind!=='horizon'){status('Select a horizon first.');return}const r=trnSplit(it);
+ const o={format:'seismic-viewer-labels-v1',horizon:it.name,dt_ms:S.segy?S.segy.dt:null,units:'il,xl,twt_ms',train:r.train.map(p=>[p.il,p.xl,p.t]),heldout:r.test.map(p=>[p.il,p.xl,p.t]),heldoutLines:[...r.held]};
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(o)],{type:'application/json'}));a.download=(it.name||'horizon').replace(/\W+/g,'_')+'_labels.json';a.click();status('Labels exported: '+r.train.length+' train, '+r.test.length+' held out. Stays on this computer.')};
 async function trackHoldout(){
   const s=S.segy,it=S.items[S.sel],res=$('trkHoldRes');
   if(!s||!it||it.kind!=='horizon'){res.textContent='Select a horizon with picks first.';return null}
@@ -2606,11 +2836,11 @@ function renderItems(){
 }
 
 /* ---------- save / export ---------- */
-function stateObj(){return {version:1,file:S.segy?{name:S.segy.file.name,size:S.segy.file.size,dt_ms:S.segy.dt}:null,
+function stateObj(){return {version:1,heldOut:[...(S.heldOut||[])],file:S.segy?{name:S.segy.file.name,size:S.segy.file.size,dt_ms:S.segy.dt}:null,
   items:S.items.map(i=>({kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points,branch:i.branch||0,faultV:i.faultV||0,cut:i.cut||false})),vol:S.vol?{topName:(volItem(S.vol.topId)||{}).name||null,baseName:S.vol.baseId?(volItem(S.vol.baseId)||{}).name||null:null,contact:S.vol.contact,v:S.vol.v,vu:S.vol.vu,tu:S.vol.tu,useVel:S.vol.useVel||false}:null}}
 function autosave(){if(!S.fileKey)return;try{localStorage.setItem(S.fileKey,JSON.stringify(stateObj()))}catch(e){}}
 function restoreAuto(){try{const j=localStorage.getItem(S.fileKey);if(j)applyState(JSON.parse(j))}catch(e){}}
-function applyState(o){S.rev++;S.volR=null;S.vol=null;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],branch:i.branch||0,cut:i.cut||false,stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));if(o.vol){const byN=n=>{const it=S.items.find(i=>i.kind==='horizon'&&i.name===n);return it?it.id:0};S.vol={topId:byN(o.vol.topName),baseId:o.vol.baseName?byN(o.vol.baseName):0,contact:o.vol.contact,v:o.vol.v,vu:o.vol.vu,tu:o.vol.tu,useVel:o.vol.useVel||false}};S.sel=S.items.length?0:-1;renderItems()}
+function applyState(o){S.heldOut=new Set(o.heldOut||[]);S.rev++;S.volR=null;S.vol=null;S.items=(o.items||[]).map(i=>({id:S.idCtr++,kind:i.kind,name:i.name,color:i.color,marker:i.marker,visible:i.visible!==false,points:i.points||[],branch:i.branch||0,cut:i.cut||false,stick:(i.points||[]).reduce((m,p)=>Math.max(m,(p.stick||0)+1),0),faultV:i.faultV||0}));if(o.vol){const byN=n=>{const it=S.items.find(i=>i.kind==='horizon'&&i.name===n);return it?it.id:0};S.vol={topId:byN(o.vol.topName),baseId:o.vol.baseName?byN(o.vol.baseName):0,contact:o.vol.contact,v:o.vol.v,vu:o.vol.vu,tu:o.vol.tu,useVel:o.vol.useVel||false}};S.sel=S.items.length?0:-1;renderItems()}
 function saveBlob(name,blob){if(!confirm('Download '+name+' ('+(blob.size/1024).toFixed(1)+' KB) to this computer?\nNothing is uploaded anywhere.'))return false;const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000);return true}
 function download(name,text,type){return saveBlob(name,new Blob([text],{type}))}
 function csv(){
@@ -2762,7 +2992,9 @@ $('bRgt').onclick=async()=>{
   const t0=performance.now();
   const R=grgtCompute(S.sec.data,nx,ns,null,{});
   RGTS.rgt=R.rgt;RGTS.nx=nx;RGTS.ns=ns;RGTS.key=rgtKey();RGTS.on=true;
-  RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;RGTS.ev=R.events||null;
+  RGTS.engine=R.engine;RGTS.iters=R.iters;RGTS.res=R.res;RGTS.ev=R.events||null;RGTS.gt=null;
+  try{if(S.type==='il')RGTS.gt=await gtCompute(S.segy,S.k,S.sec.data,{soc:window.GT_SOC!==false,bridge:window.GT_BRIDGE===true,ext:window.GT_EXT===true})}catch(e2){RGTS.gt=null}
+  RGTS.faults=null;if(window.GT_FAULT&&S.type==='il'){try{let nb=null;if(S.k+1<S.segy.nIL)nb=(await S.segy.section('il',S.k+1)).data;const FR=gtFaultMarks(S.sec.data,nb,nx,ns,S.segy.dt);RGTS.faults={k:S.k,nx,marks:FR.marks}}catch(e3){RGTS.faults=null}}
   draw();status('RGT ready ('+R.engine.toUpperCase()+', '+R.iters+' iters, '+Math.round(performance.now()-t0)+' ms, residual '+R.res.toExponential(1)+'). Contours on. Click RGT again to hide.')}
  catch(e){status('RGT failed: '+(e&&e.message||e))}};
 $('bWhl').onclick=async()=>{
@@ -2825,6 +3057,7 @@ function drawRGTSec(ctx){
  if(!RGTS.on||!RGTS.rgt||!S.sec)return;
  const nx=S.sec.nx,ns=S.segy.ns;
  if(RGTS.nx!==nx||RGTS.ns!==ns||RGTS.key!==rgtKey())return;   // overlay belongs to another section
+if(drawGatedSec(ctx)){drawFaultMarks(ctx);return}
  const F=RGTS.rgt,dt=S.segy.dt,sp=RGTS.spacing||4,MAJ=5;
  const evL=RGTS.ev&&RGTS.ev.levels&&RGTS.ev.levels.length>1?RGTS.ev.levels:null;
  if(!RGTS.sc||RGTS.sc.F!==F||RGTS.sc.sp!==sp||RGTS.sc.evl!==evL){RGTS.sc=rgtSegs(F,nx,ns,sp,evL);RGTS.sc.F=F;RGTS.sc.evl=evL}
@@ -4256,6 +4489,17 @@ $('projLasDemo').onclick=()=>{const g=makeDemoLasText(30,45);const d=wellAdd(par
      if(_tok.includes('cachemap')){setView('map');await loadSlice(600);draw();c.sliceOk=!!S.slice}
     }catch(e){c.err=e.message}
     window.CACHECHK=c}
+  if(_tok.includes('trntest')){const c={};try{
+    S.items=[];S.sel=-1;addItem('horizon');const it=S.items[S.sel];S.heldOut=new Set();
+    for(let x=0;x<20;x++){it.points.push({il:ilNum(10),xl:xlNum(x),t:100,stick:0});it.points.push({il:ilNum(20),xl:xlNum(x),t:110,stick:0})}
+    for(let i=0;i<20;i++){it.points.push({il:ilNum(i+30),xl:xlNum(5),t:120,stick:0})}
+    const a=trnSplit(it);c.lines=a.lines.map(l=>l.key).join(',');c.trainBefore=a.train.length;c.testBefore=a.test.length;
+    S.heldOut.add('il:'+ilNum(20));S.heldOut.add('xl:'+xlNum(5));
+    const b=trnSplit(it);c.train=b.train.length;c.test=b.test.length;c.shared=b.shared;
+    c.leak=b.train.filter(p=>b.test.some(q=>q.il===p.il&&q.xl===p.xl)).length;
+    $('trnList').click();c.text=$('trnBody').textContent.slice(0,200);
+    const st=stateObj();c.persist=JSON.stringify(st.heldOut);S.heldOut=new Set();applyState(JSON.parse(JSON.stringify(st)));c.restored=S.heldOut.size;
+  }catch(e){c.err=e.message}window.TRNCHK=c}
   if(_tok.includes('lrntest')){const c={};
     if(!window.SVML)await new Promise(r=>{const t2=setInterval(()=>{if(window.SVML){clearInterval(t2);r()}},50);setTimeout(r,3000)});
     try{S.type='il';S.k=30;S.ilK=30;await showSection(true);
