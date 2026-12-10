@@ -1,0 +1,3 @@
+[{"q":"track a horizon","expect":"wf-auto-track"},{"q":"open segy folder","expect":"wf-load-cube"},
+{"q":"tie well synthetic","expect":"wf-well-tie"},{"q":"flatten wheeler","expect":"wf-rgt-wheeler"},
+{"q":"save project","expect":"wf-projects"},{"q":"clear local data","expect":"wf-privacy"}]
