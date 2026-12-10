@@ -1,7 +1,7 @@
 {
  "app": "Zeuglodon Interpreter",
  "appVersion": "2026-12-08a",
- "built": "2026-12-07",
+ "built": "2026-12-09",
  "copyright": "Copyright (c) 2026 Gal Hartman. All rights reserved.",
  "topics": [
   {
@@ -28,104 +28,104 @@
    "id": "avoBtn",
    "title": "AVO (synthetic)",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "avoBtn"
    ],
-   "body": "Purpose: AVO / DHI checks on synthetic angle stacks\n\nSteps:\n1. Click **AVO (synthetic)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Open the AVO / DHI check window. It works on synthetic angle stacks made from the post-stack section, or on real angle stacks if you load them.\n\nSteps:\n1. Open a cube (or **Demo cube**).\n2. Click **AVO (synthetic)**.\n3. Optional: set an angle for a stack, or load a real stack file into a slot.\n\nExpected result: A window opens. A banner says whether the stacks are real or synthetic. Synthetic stacks are modelled, not measured, so do not use them as evidence of hydrocarbons.\n\nCommon problems: Nothing opens: load a cube first.",
    "draft": true
   },
   {
    "id": "avoClose",
    "title": "Close",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "avoClose"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Close the AVO window.\n\nSteps:\n1. Click **Close** in the AVO window.\n\nExpected result: The window closes. Your angle choices stay until you reload.",
    "draft": true
   },
   {
    "id": "bCache",
    "title": "Open cache folder…",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bCache"
    ],
-   "body": "Purpose: Open a folder with an svcache1 cache (manifest.json plus tiles), for very large cubes like F3. Everything stays on your computer.\n\nSteps:\n1. Click **Open cache folder…**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Open a ready-made cache folder for a very large cube such as F3. The cache is faster to load than the SEG-Y file.\n\nSteps:\n1. Click **Open cache folder…**.\n2. Pick the cache folder (it holds manifest.json plus tiles).\n\nExpected result: The cube opens from the cache. Everything stays on your computer.\n\nCommon problems: The browser asks you to pick a folder each session; this is a browser rule.",
    "draft": true
   },
   {
    "id": "bCacheBuild",
    "title": "Build cache…",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bCacheBuild"
    ],
-   "body": "Purpose: Build an svcache1 cache folder from the loaded SEG-Y (for very large cubes). Everything stays on your computer.\n\nSteps:\n1. Click **Build cache…**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Build a cache folder from the SEG-Y file that is loaded, so a very large cube opens quickly next time.\n\nSteps:\n1. Load the SEG-Y file.\n2. Click **Build cache…**. A window shows the file, the cube size and the estimated cache size.\n3. Click **Pick folder and build** and choose where to write it.\n\nExpected result: A progress line shows the percent. At the end it says \"Cache built\" with the tile count and cube size.\n\nCommon problems: Load a SEG-Y first, otherwise there is nothing to build.",
    "draft": true
   },
   {
    "id": "bCacheCancel",
    "title": "Cancel",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bCacheCancel"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Cancel**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Stop a cache build that is running.\n\nSteps:\n1. While building, click **Cancel**.\n\nExpected result: The build stops. Partial files may stay in the folder; delete them or build again.",
    "draft": true
   },
   {
    "id": "bCacheClose",
    "title": "Close",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bCacheClose"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Close the cache window.\n\nSteps:\n1. Click **Close**.\n\nExpected result: The window closes. It cannot be closed while a build is running; cancel first.",
    "draft": true
   },
   {
    "id": "bCacheGo",
    "title": "Pick folder and build",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bCacheGo"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Pick folder and build**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Choose the target folder and start the cache build.\n\nSteps:\n1. In the cache window, click **Pick folder and build**.\n2. Choose a folder. The app makes a subfolder named after your SEG-Y file.\n\nExpected result: Progress shows as a percent with a message. At the end: \"Cache built\" and how to open it with **Open cache folder…**.\n\nCommon problems: If the folder cannot be written, the window shows the error text.",
    "draft": true
   },
   {
    "id": "bDataFolder",
    "title": "Open data folder…",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bDataFolder"
    ],
-   "body": "Purpose: Pick the folder your SEG-Y files live in. The app then sees new SEG-Y files and cache folders there by itself, opens a matching cache silently, and builds caches next to your data. One pick, remembered on this computer.\n\nSteps:\n1. Click **Open data folder…**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Link the folder where your SEG-Y files live. The app then finds SEG-Y files and caches in it by itself and builds caches next to your data.\n\nSteps:\n1. Click **Open data folder…**.\n2. Pick the folder.\n3. If it holds more than one SEG-Y, choose one by number.\n\nExpected result: Status line: \"Data folder linked: N SEG-Y file(s), M cache folder(s)\". A matching cache opens silently after a fingerprint check. The choice is remembered on this computer.\n\nCommon problems: If the folder has no SEG-Y files the status line says so; pick another folder.",
    "draft": true
   },
   {
@@ -149,104 +149,104 @@
    "id": "bDemo2",
    "title": "Demo 2D line",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bDemo2"
    ],
-   "body": "Purpose: Generated 2D line cut from the synthetic demo cube (real SEG-Y bytes, position only in the CDP header word)\n\nSteps:\n1. Click **Demo 2D line**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Open a generated 2D line, cut from the synthetic demo cube. It is not real data.\n\nSteps:\n1. Click **Demo 2D line**.\n\nExpected result: A 2D line opens as a new dataset in the project. The header says it is generated.",
    "draft": true
   },
   {
    "id": "bMl",
    "title": "ML",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bMl"
    ],
-   "body": "Purpose: ML faults: run a local, user-supplied model on the current section. Opt-in, nothing is uploaded\n\nSteps:\n1. Click **ML**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Open the ML panel for running a fault model on the current section. It is opt-in and the model runs only in your browser.\n\nSteps:\n1. Click **ML**.\n2. Load a model with **Load model file…** or **Try bundled demo model**.\n3. Click **Run on current section**.\n\nExpected result: A panel opens. After a run, a fault probability overlay appears and a threshold can be adjusted. Nothing is uploaded.\n\nCommon problems: The bundled models are small demos trained on synthetic data. No accuracy is claimed.",
    "draft": true
   },
   {
    "id": "bMlCancel",
    "title": "Cancel",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bMlCancel"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Cancel**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Stop an ML run that is in progress.\n\nSteps:\n1. While it runs, click **Cancel**.\n\nExpected result: Status: \"ML run cancelled.\"",
    "draft": true
   },
   {
    "id": "bMlClose",
    "title": "Close",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bMlClose"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Close the ML panel.\n\nSteps:\n1. Click **Close**.\n\nExpected result: The panel closes. The loaded model and overlay stay.",
    "draft": true
   },
   {
    "id": "bMlDemo",
    "title": "Try bundled demo model",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bMlDemo"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Try bundled demo model**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Load the small demo fault model that comes with the app. It was trained on synthetic sections only.\n\nSteps:\n1. Open the ML panel.\n2. Click **Try bundled demo model**.\n\nExpected result: The model is loaded and listed in the panel. It is a plumbing demo, not a production model.\n\nCommon problems: If it says \"Demo model not available here\", the page was opened without its models folder.",
    "draft": true
   },
   {
    "id": "bMlLoad",
    "title": "Load model file…",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bMlLoad"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Load model file…**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Load your own model file (svml1 JSON format) from your computer.\n\nSteps:\n1. Open the ML panel.\n2. Click **Load model file…** and choose the file.\n\nExpected result: The model is loaded locally; the file is never uploaded. If it comes from published work, keep that work's licence and citation.",
    "draft": true
   },
   {
    "id": "bMlRemember",
    "title": "Keep on this computer",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bMlRemember"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Keep on this computer**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Keep the loaded model on this computer so it is available next time.\n\nSteps:\n1. Load a model.\n2. Click **Keep on this computer**.\n\nExpected result: The model is stored in this browser (IndexedDB). It is greyed out until a model is loaded.\n\nCommon problems: Clearing local data (Security > Clear all local data) removes it.",
    "draft": true
   },
   {
    "id": "bMlRun",
    "title": "Run on current section",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bMlRun"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Run on current section**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Run the loaded model on the section you are looking at and show a fault probability overlay.\n\nSteps:\n1. Load a model.\n2. Open a section.\n3. Click **Run on current section**.\n\nExpected result: Progress in percent, then \"ML fault probability ready (GPU or CPU engine)\". Adjust the threshold in the ML panel.\n\nCommon problems: \"Load an ML model first.\" or \"Open a section first.\" means one of those is missing. Use **Cancel** to stop.",
    "draft": true
   },
   {
@@ -271,13 +271,13 @@
    "id": "bRgt",
    "title": "RGT",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bRgt"
    ],
-   "body": "Purpose: RGT: dense relative geologic time from dip-guided least squares (local, GPU with CPU fallback). Shows contour overlay on the current section\n\nSteps:\n1. Click **RGT**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Compute relative geologic time (RGT) for the current section and draw its contours on the section.\n\nSteps:\n1. Open a section.\n2. Click **RGT**.\n3. Click **RGT** again to hide the overlay.\n\nExpected result: Status: \"RGT ready (GPU or CPU, iterations, ms, residual). Contours on.\" Contours follow the events and are not drawn through places where tracking is uncertain.\n\nCommon problems: It solves for the section on screen only. Change the section and press RGT again.",
    "draft": true
   },
   {
@@ -306,182 +306,182 @@
    "id": "bSec",
    "title": "Security",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bSec"
    ],
-   "body": "Purpose: Security and privacy: what this page loads, stores and sends, plus a pinned offline copy\n\nSteps:\n1. Click **Security**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Open the Security and privacy panel: what the page loads, stores and sends.\n\nSteps:\n1. Click **Security**.\n\nExpected result: A panel lists what the page loaded, any blocked requests, and gives an offline copy download and a local data wipe.",
    "draft": true
   },
   {
    "id": "bSecClose",
    "title": "Close",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bSecClose"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Close the Security panel.\n\nSteps:\n1. Click **Close**.\n\nExpected result: The panel closes.",
    "draft": true
   },
   {
    "id": "bSecOff",
    "title": "Download pinned offline copy",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bSecOff"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Download pinned offline copy**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Download a pinned offline copy of the app as one file.\n\nSteps:\n1. Open **Security**.\n2. Click **Download pinned offline copy**.\n\nExpected result: A single HTML file is saved, stamped with the build version and a checksum.",
    "draft": true
   },
   {
    "id": "bSecWipe",
    "title": "Clear all local data",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bSecWipe"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear all local data**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Delete everything this page stored on this computer (autosaves in the browser storage).\n\nSteps:\n1. Open **Security**.\n2. Click **Clear all local data**.\n3. Confirm the question.\n\nExpected result: The page reloads empty. This cannot be undone. Save your picks or project first.\n\nCommon problems: Models kept with \"Keep on this computer\" are stored separately in the browser database; this button clears the autosave storage.",
    "draft": true
   },
   {
    "id": "bSlice",
    "title": "Load time slice",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bSlice"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Load time slice**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Load a time slice of the cube at the time set by the slider.\n\nSteps:\n1. Open a 3D cube.\n2. Move the time slider.\n3. Click **Load time slice**.\n\nExpected result: The slice loads; the Map and 3D views can use it. On cubes up to 1.2 GB it loads by itself when you release the slider.\n\nCommon problems: Very large cubes load a preview (every 2nd inline) for speed.",
    "draft": true
   },
   {
    "id": "bTrkDemo",
    "title": "Load tracker (bundled demo / kept copy)",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bTrkDemo"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Load tracker (bundled demo / kept copy)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Load the learned tracker: your kept copy if there is one, otherwise the small demo tracker trained on synthetic data.\n\nSteps:\n1. Open the ML panel.\n2. Click **Load tracker (bundled demo / kept copy)**.\n\nExpected result: Status: \"Tracker restored from this computer.\" or \"Demo tracker loaded.\"",
    "draft": true
   },
   {
    "id": "bTrkLearn",
    "title": "Learn from my picks on this section",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bTrkLearn"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Learn from my picks on this section**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Fine-tune the tracker on your picks on this section.\n\nSteps:\n1. Load the tracker.\n2. Select a horizon with picks on this section.\n3. Click **Learn from my picks on this section**.\n\nExpected result: Status: \"Tracker learned from N adjacent-trace pick pairs (round R); kept on this computer.\"\n\nCommon problems: \"Load the tracker first.\" or \"Select a horizon that has picks on this section first.\" means a step is missing. Held-out lines are not used (see Training lines).",
    "draft": true
   },
   {
    "id": "bTrkReset",
    "title": "Reset tracker",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bTrkReset"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Reset tracker**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Remove the kept tracker from this computer.\n\nSteps:\n1. Click **Reset tracker**.\n\nExpected result: The kept copy is deleted and the loaded tracker is cleared. Load the demo again to start over.",
    "draft": true
   },
   {
    "id": "bTrkRun",
    "title": "Track selected horizon on this section",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bTrkRun"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Track selected horizon on this section**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Follow the selected horizon on this section with the learned tracker, starting from your picks.\n\nSteps:\n1. Load the tracker.\n2. Select a horizon and place at least one pick on this section.\n3. Click **Track selected horizon on this section**.\n\nExpected result: Picks are added to both sides of the seed. It stops where the match is below the gate, and the status says where it stopped. Undo removes the result.",
    "draft": true
   },
   {
    "id": "bWhl",
    "title": "Wheeler",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "bWhl"
    ],
-   "body": "Purpose: Wheeler transform: flatten the section on its RGT field so geologic-time surfaces become horizontal. Hatched bands are missing section (lacunae). Local, GPU with CPU fallback\n\nSteps:\n1. Click **Wheeler**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Flatten the section along relative geologic time (Wheeler view). Missing section (lacunae) is hatched.\n\nSteps:\n1. Open a section.\n2. Click **Wheeler**. It solves RGT first if needed.\n3. Click **Wheeler** again to restore.\n\nExpected result: Status: \"Wheeler view on (engine, ms). N lacuna cells hatched.\"\n\nCommon problems: It works on the section on screen only. A first run can take several seconds.",
    "draft": true
   },
   {
    "id": "cvGo",
    "title": "Convert",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "cvGo"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Convert**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Convert one coordinate pair between the coordinate systems chosen in the converter.\n\nSteps:\n1. Open **Coordinate converter** in the project panel.\n2. Choose From and To systems.\n3. Type X and Y.\n4. Click **Convert**.\n\nExpected result: The result line shows \"From ... to ...: X, Y\" (7 decimals for lat/lon, 3 otherwise). A bad input shows \"Error: ...\".",
    "draft": true
   },
   {
    "id": "mClose",
    "title": "Close",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "mClose"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Close the project map.\n\nSteps:\n1. Click **Close**.\n\nExpected result: The map closes.",
    "draft": true
   },
   {
    "id": "mFit",
    "title": "Fit",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "mFit"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Fit**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Zoom the project map so everything fits.\n\nSteps:\n1. Open **Project map**.\n2. Click **Fit**.\n\nExpected result: The map zooms to show all datasets and shapes.",
    "draft": true
   },
   {
    "id": "mGrab",
    "title": "Grab",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "mGrab"
    ],
-   "body": "Purpose: Grab a pick of the selected item and drag it to a new time or trace (section view, time domain)\n\nSteps:\n1. Click **Grab**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Pick a point of the selected item and drag it to a new time or trace (section view, time domain).\n\nSteps:\n1. Select a horizon or fault.\n2. Click **Grab**.\n3. Press on a pick and drag.\n\nExpected result: The pick moves to the new time or trace. **Undo** (Ctrl+Z) reverts.",
    "draft": true
   },
   {
@@ -514,182 +514,182 @@
    "id": "mTrack",
    "title": "Auto-track",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "mTrack"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Auto-track**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Follow a peak or trough from a seed you click, across the current section, with the chosen Method.\n\nSteps:\n1. Click **+ Horizon** so a horizon is selected.\n2. Click **Auto-track**.\n3. Click a seed on a bright peak or a dark trough.\n\nExpected result: Picks appear on both sides of the seed. Status: \"Auto-track: N picks added (peak or trough)\". With the default Method (Gated + SOS) it stops where the waveform stops matching (for example at a fault) and does not guess across it.\n\nCommon problems: No picks: click closer to a clear event. Stops early: lower **Stop at faults** or raise **Max jump**. **Undo** removes a bad result.",
    "draft": true
   },
   {
    "id": "mTrack3",
    "title": "Auto-track 3D",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "mTrack3"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Auto-track 3D**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Follow the same event inline after inline and build the horizon map. Needs a 3D cube and an inline section.\n\nSteps:\n1. Select a horizon.\n2. Show an inline section.\n3. Click **Auto-track 3D**.\n4. Click a seed on a clear event.\n\nExpected result: Status shows progress by inline, then \"Auto-track 3D done: N picks ... Per section: smoothing X ms, follower Y ms\". Open **Map** or **3D** to see the surface.\n\nCommon problems: Gated + SOS is much slower than Classical. Use **3D method** = Fast (classical) for a quick draft, or **3D smoothing** = Every 2nd inline for about twice the speed.",
    "draft": true
   },
   {
    "id": "next",
    "title": "▶",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "next"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **▶**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Go to the next inline or crossline.\n\nSteps:\n1. Click **▶** (or use the arrow keys).\n\nExpected result: The section moves by one line.",
    "draft": true
   },
   {
    "id": "prev",
    "title": "◀",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "prev"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **◀**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Go to the previous inline or crossline.\n\nSteps:\n1. Click **◀** (or use the arrow keys).\n\nExpected result: The section moves back by one line.",
    "draft": true
   },
   {
    "id": "projExport",
    "title": "Export exchange files",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "projExport"
    ],
-   "body": "Purpose: Zip of SEG-Y, LAS, ASCII, ZMAP+ and shapefiles with a README. Not a Petrel project and not tested in Petrel.\n\nSteps:\n1. Click **Export exchange files**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Export SEG-Y, LAS, ASCII, ZMAP+ and shapefiles as one zip with a README.\n\nSteps:\n1. Open a dataset (the project cannot be empty).\n2. Click **Export exchange files**.\n\nExpected result: A zip is downloaded. Status: \"Exported N files (zip, with README). Nothing was uploaded.\" It is not a Petrel project and is not tested in Petrel.\n\nCommon problems: \"Nothing to export: the project is empty.\" means no dataset is loaded.",
    "draft": true
   },
   {
    "id": "projLas",
    "title": "Add well (LAS)",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "projLas"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Add well (LAS)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Add a well log file (LAS) to the project.\n\nSteps:\n1. Click **Add well (LAS)**.\n2. Choose a .las file.\n\nExpected result: The well is added and its window opens with the curves.",
    "draft": true
   },
   {
    "id": "projLasDemo",
    "title": "Add generated test well",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "projLasDemo"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Add generated test well**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Add a generated test well (not real data) for trying the well tie and tops.\n\nSteps:\n1. Click **Add generated test well**.\n\nExpected result: A synthetic well opens with generated logs and layers.",
    "draft": true
   },
   {
    "id": "projMap",
    "title": "Project map",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "projMap"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Project map**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Open the project map: all datasets, wells and shapes in map coordinates.\n\nSteps:\n1. Click **Project map**.\n\nExpected result: A map window opens with a side panel. Use **Fit** to zoom to everything.",
    "draft": true
   },
   {
    "id": "projNew",
    "title": "New",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "projNew"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **New**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Start an empty project.\n\nSteps:\n1. Click **New**.\n\nExpected result: Status: \"New empty project\". Loaded datasets and picks are cleared from the view. Save first if you need them.",
    "draft": true
   },
   {
    "id": "projOpen",
    "title": "Open project",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "projOpen"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Open project**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Open a saved .seisproj project file.\n\nSteps:\n1. Click **Open project**.\n2. Choose the file.\n\nExpected result: The project and its datasets are restored from the file.",
    "draft": true
   },
   {
    "id": "projSave",
    "title": "Save project",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "projSave"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Save project**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Save the project as one .seisproj file (zip with project.json and the SEG-Y files).\n\nSteps:\n1. Click **Save project**.\n\nExpected result: Status: \"Project saved (N datasets, X MB). Nothing was uploaded.\" Velocity cubes are not saved yet.",
    "draft": true
   },
   {
    "id": "projShp",
    "title": "Add shapefile (.shp + .dbf + .prj)",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "projShp"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Add shapefile (.shp + .dbf + .prj)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Add a shapefile (.shp with its .dbf and .prj) to the project.\n\nSteps:\n1. Click **Add shapefile**.\n2. Choose the .shp, .dbf and .prj files together.\n\nExpected result: The shapes are added with their coordinate system and shown in the project map.",
    "draft": true
   },
   {
    "id": "qiBtn",
    "title": "QI / Crossplots",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "qiBtn"
    ],
-   "body": "Purpose: Quantitative interpretation and crossplots (add-on module qi.js)\n\nSteps:\n1. Click **QI / Crossplots**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Open the Quantitative interpretation and crossplots module.\n\nSteps:\n1. Click **QI / Crossplots**.\n\nExpected result: A window opens (add-on module qi.js). If it says the QI module is not loaded, reload the page.",
    "draft": true
   },
   {
    "id": "resetCam",
    "title": "Reset view",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "resetCam"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Reset view**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Reset the 3D camera to the default angle and zoom.\n\nSteps:\n1. Switch to the **3D** view.\n2. Click **Reset view**.\n\nExpected result: The camera returns to its default. Your vertical exaggeration is kept.",
    "draft": true
   },
   {
@@ -715,247 +715,307 @@
    "id": "tBest",
    "title": "Apply best shift",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "tBest"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Apply best shift**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: In the well tie window, apply the time shift that gives the best correlation between the synthetic and the seismic.\n\nSteps:\n1. Open the well tie.\n2. Click **Apply best shift**.\n\nExpected result: The shift is set to the best lag and the tie is redrawn.",
    "draft": true
   },
   {
    "id": "tClose",
    "title": "Close",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "tClose"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Close the well tie window.\n\nSteps:\n1. Click **Close**.\n\nExpected result: The window closes.",
    "draft": true
   },
   {
    "id": "tCsClr",
    "title": "Clear checkshot",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "tCsClr"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear checkshot**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Remove the loaded checkshot (time-depth) file from the well tie.\n\nSteps:\n1. Click **Clear checkshot**.\n\nExpected result: The tie is recomputed without the checkshot.",
    "draft": true
   },
   {
    "id": "tWx",
    "title": "Export wavelet (CSV)",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "tWx"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Export wavelet (CSV)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Save the wavelet used in the tie as a CSV file (time_ms, amplitude).\n\nSteps:\n1. Click **Export wavelet (CSV)**.\n\nExpected result: wavelet.csv is downloaded.",
    "draft": true
   },
   {
    "id": "tZero",
    "title": "Shift = 0",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "tZero"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Shift = 0**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Set the well tie time shift back to 0.\n\nSteps:\n1. Click **Shift = 0**.\n\nExpected result: The shift is 0 and the tie is redrawn.",
+   "draft": true
+  },
+  {
+   "id": "trk3dMethod",
+   "title": "3D method",
+   "type": "action",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
+   "app_version": "unversioned",
+   "keywords": [
+    "Choose the method for Auto-track 3D only."
+   ],
+   "controls": [
+    "trk3dMethod"
+   ],
+   "body": "Purpose: Use a faster method for the 3D run than for single sections.\n\nSteps:\n1. Find **3D method**.\n2. Choose **Same as Method** (default) or **Fast (classical)**.\n3. Click **Auto-track 3D**.\n\nExpected result: Fast (classical) gives a quick draft surface (about 10 s for the whole F3 cube in a test without a real GPU). Same as Method gives the gated result, which takes minutes.\n\nCommon problems: A fast draft can run through faults. Re-run with Same as Method before trusting an area.",
+   "draft": true
+  },
+  {
+   "id": "trkGate",
+   "title": "Stop at faults (min corr %)",
+   "type": "action",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
+   "app_version": "unversioned",
+   "keywords": [
+    "Set how strict the tracker is before it stops."
+   ],
+   "controls": [
+    "trkGate"
+   ],
+   "body": "Purpose: Set the minimum waveform match, in percent, that the tracker needs to keep going.\n\nSteps:\n1. Find **Stop at faults**.\n2. Type a value from 0 to 100. Default is 70.\n3. Run Auto-track.\n\nExpected result: A higher value stops sooner and leaves more blank; a lower value goes further. 0 means never stop.\n\nCommon problems: Blank areas are intended: the tracker does not bridge or cross faults blindly.",
    "draft": true
   },
   {
    "id": "trkHold",
    "title": "Hold-out check",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "trkHold"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Hold-out check**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Score the tracker against your own picks on other inlines. One inline seeds the tracker, the others are held out.\n\nSteps:\n1. Select a horizon with picks on at least two inlines.\n2. Click **Hold-out check**.\n\nExpected result: A line under the button reports lines compared, RMS, median and maximum error in ms, and the percent within 4 ms. It also says where the tracker gave no answer. Your picks are not changed. It needs a 3D cube and uses the chosen Method.\n\nCommon problems: \"Pick on at least two inlines first\" means too few picks. Your picks are the reference, not ground truth.",
+   "draft": true
+  },
+  {
+   "id": "trkMethod",
+   "title": "Method (tracker choice)",
+   "type": "action",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
+   "app_version": "unversioned",
+   "keywords": [
+    "Choose how Auto-track follows an event."
+   ],
+   "controls": [
+    "trkMethod"
+   ],
+   "body": "Purpose: Pick the tracking method used by Auto-track and the hold-out check.\n\nSteps:\n1. Find **Method** next to the Auto-track buttons.\n2. Choose **Gated + SOS** (default) or **Classical**.\n3. Run Auto-track.\n\nExpected result: Gated + SOS smooths along the dip first, then follows the event only while the waveform still matches, so it stops at faults instead of guessing. Classical follows the event more freely and covers more, but with larger errors on the F3 test block (about 1.99 samples vs 1.31). Neither is verified as accurate on your data; check at full zoom.\n\nCommon problems: Gated + SOS is slower in 3D. See **3D method** and **3D smoothing**.",
+   "draft": true
+  },
+  {
+   "id": "trkSos2",
+   "title": "3D smoothing",
+   "type": "action",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
+   "app_version": "unversioned",
+   "keywords": [
+    "Choose how often the 3D run smooths the data."
+   ],
+   "controls": [
+    "trkSos2"
+   ],
+   "body": "Purpose: Trade speed against quality in Auto-track 3D with Gated + SOS.\n\nSteps:\n1. Find **3D smoothing**.\n2. Choose **Every inline** (default, best quality) or **Every 2nd inline (faster)**.\n3. Click **Auto-track 3D**.\n\nExpected result: Every 2nd inline takes about half the time per inline in a test (1.13 s vs 2.1 s without a real GPU). The status line after the run shows the time per section for smoothing and the follower.\n\nCommon problems: The option has no effect with Fast (classical).",
    "draft": true
   },
   {
    "id": "trnExport",
    "title": "Export labels",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "trnExport"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Export labels**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Save your picks as a labels file for training: training picks and held-out picks apart (format seismic-viewer-labels-v1, JSON).\n\nSteps:\n1. Select a horizon.\n2. Click **Export labels**.\n\nExpected result: A *_labels.json file is downloaded. Status: \"Labels exported: N train, M held out. Stays on this computer.\"",
    "draft": true
   },
   {
    "id": "trnList",
    "title": "Training lines",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "trnList"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Training lines**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: List the lines (inlines and crosslines) that have 8 or more picks of the selected horizon, and choose which lines to hold out for scoring.\n\nSteps:\n1. Select a horizon.\n2. Click **Training lines**.\n3. Tick the lines to hold out.\n\nExpected result: A list appears with a count of training and held-out picks. Held-out lines are never used for training. Picks where a training line crosses a held-out line are used only for scoring. The choice is saved with the project state.\n\nCommon problems: \"No line has 8 or more picks yet\" means pick whole inlines or crosslines first.",
    "draft": true
   },
   {
    "id": "v3d",
    "title": "3D",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "v3d"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **3D**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Switch to the 3D view.\n\nSteps:\n1. Click **3D**.\n\nExpected result: The 3D scene shows sections, the time slice, horizons and faults. Drag to rotate, wheel to zoom.",
    "draft": true
   },
   {
    "id": "vMap",
    "title": "Map",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "vMap"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Map**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Switch to the map view (horizon map or time slice).\n\nSteps:\n1. Click **Map**.\n\nExpected result: The map shows the selected background (horizon, time slice and others).",
    "draft": true
   },
   {
    "id": "vSec",
    "title": "Section",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "vSec"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Section**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Switch to the section view (inline or crossline).\n\nSteps:\n1. Click **Section**.\n\nExpected result: The section view is shown.",
    "draft": true
   },
   {
    "id": "velClear",
    "title": "Clear",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "velClear"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Remove the loaded velocity cube.\n\nSteps:\n1. Click **Clear** in the velocity part of the panel.\n\nExpected result: Status: \"Velocity cleared.\" The axis returns to time.",
    "draft": true
   },
   {
    "id": "velLoad",
    "title": "Load velocity cube",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "velLoad"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Load velocity cube**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Load a velocity cube from a SEG-Y file for depth conversion and volumetrics.\n\nSteps:\n1. Click **Load velocity cube**.\n2. Choose the file, then set the velocity type and units.\n\nExpected result: The cube is read locally; the panel shows its name and a short note. Velocity cubes are not saved in the project yet.",
    "draft": true
   },
   {
    "id": "wClose",
    "title": "Close",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "wClose"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Close**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Close the well window.\n\nSteps:\n1. Click **Close**.\n\nExpected result: The window closes.",
    "draft": true
   },
   {
    "id": "wDevClr",
    "title": "Clear",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "wDevClr"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Remove the loaded deviation survey from the well.\n\nSteps:\n1. Click **Clear** next to Deviation survey.\n\nExpected result: The well is treated as vertical again.",
    "draft": true
   },
   {
    "id": "wFit",
    "title": "Full range",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "wFit"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Full range**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Show the full depth range of the well logs.\n\nSteps:\n1. Click **Full range**.\n\nExpected result: Depth from and to are reset to the full log.",
    "draft": true
   },
   {
    "id": "wTie",
    "title": "Well tie (synthetic seismogram)",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "wTie"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Well tie (synthetic seismogram)**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Open the well tie: a synthetic seismogram from the well logs compared with the seismic.\n\nSteps:\n1. Open a well with density and sonic logs.\n2. Click **Well tie (synthetic seismogram)**.\n\nExpected result: A tie window shows the wavelet, the synthetic and the correlation with the seismic at the well position, with a shift you can set.",
    "draft": true
   },
   {
    "id": "wTopClr",
    "title": "Clear",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough)",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "wTopClr"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Clear**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Remove the formation tops from the well.\n\nSteps:\n1. Click **Clear** next to Tops.\n\nExpected result: The tops are removed.",
    "draft": true
   },
   {
    "id": "wTopGen",
    "title": "Add generated test tops",
    "type": "action",
-   "status": "DRAFT (generated from code, needs human review and a live walkthrough); live-clicked OK 2026-12-07 (control present, no JS error), steps still to describe",
+   "status": "DRAFT: written from the code and its on-screen messages on 2026-12-09, not yet walked through in the live app",
    "app_version": "unversioned",
    "keywords": [],
    "controls": [
     "wTopGen"
    ],
-   "body": "Purpose: TODO: no tooltip in code, describe from behaviour.\n\nSteps:\n1. Click **Add generated test tops**.\n2. TODO: describe the prompt or result, verified in the live app.\n\nExpected result: TODO\nCommon problems: TODO",
+   "body": "Purpose: Add generated tops to the generated test well (not real data).\n\nSteps:\n1. Open the generated test well.\n2. Click **Add generated test tops**.\n\nExpected result: Tops named \"Generated layer N\" appear at the depths of the generated layers.",
    "draft": true
   },
   {
@@ -965,6 +1025,7 @@
    "status": "PARTLY VERIFIED live 2026-12-07 (Demo cube, + Horizon, Auto-track, Method list and gate default 70, seed adds picks, Undo removes them, Classical also runs). Result quality not judged: seed was not placed on a clear peak.",
    "app_version": "unversioned",
    "keywords": [
+    "track a horizon",
     "horizon",
     "pick",
     "tracker",
@@ -992,7 +1053,7 @@
     "trkStepIL",
     "snap"
    ],
-   "body": "Purpose: follow one peak or trough across a section, or across the whole cube.\n\nBefore you start: load a cube or the demo (**Demo cube**). **Auto-track 3D** needs a 3D cube.\n\n1. Click **+ Horizon** so a horizon is selected.\n2. Click **Auto-track** (one section) or **Auto-track 3D** (inline after inline, builds the horizon map).\n3. Choose **Method**: **Gated + SOS (default)** smooths along the dip, follows the event while the waveform keeps matching and stops where it does not. **Classical** is the older follower.\n4. Set **Stop at faults (min corr %)**. Tracking stops where waveform correlation falls below this value. Default 70. 0 means never stop.\n5. Optional limits: **Max jump (samples/trace)**, **Min amplitude (% of clip)**, **Keep every Nth trace**, **3D: every Nth inline**. Tick **Snap picks to peak/trough** to snap.\n6. For **Auto-track 3D** only: **3D method** is **Same as Method** (default) or **Fast (classical)**, the older and much faster follower whatever Method says. **3D smoothing** is **Every inline** (default, best quality) or **Every 2nd inline (faster)**, which follows the other inlines with the same gating but no smoothing, about twice as fast.\n7. Click a seed point on a peak or trough in the section.\nExpected: picks appear to both sides of the seed and stop at weak amplitude, a jump above the limit, or low correlation (for example at a fault).\n\nCommon problems:\n- Tracking stops too early: lower **Stop at faults**, raise **Max jump**, or lower **Min amplitude**.\n- It runs across a fault: raise **Stop at faults**.\n- Use **Undo** (or Ctrl+Z) to remove a bad result; **Hold-out check** scores tracking against held-out lines.",
+   "body": "Purpose: follow one peak or trough across a section, or across the whole cube.\n\nBefore you start: load a cube or the demo (**Demo cube**). **Auto-track 3D** needs a 3D cube.\n\n1. Click **+ Horizon** so a horizon is selected.\n2. Click **Auto-track** (one section) or **Auto-track 3D** (inline after inline, builds the horizon map).\n3. Choose **Method**: **Gated + SOS (default)** smooths along the dip, follows the event while the waveform keeps matching and stops where it does not. **Classical** is the older follower.\n4. Set **Stop at faults (min corr %)**. Tracking stops where waveform correlation falls below this value. Default 70. 0 means never stop.\n5. Optional limits: **Max jump (samples/trace)**, **Min amplitude (% of clip)**, **Keep every Nth trace**, **3D: every Nth inline**. Tick **Snap picks to peak/trough** to snap.\n6. For **Auto-track 3D** only: **3D method** is **Same as Method** (default) or **Fast (classical)**, the older and much faster follower whatever Method says. **3D smoothing** is **Every inline** (default, best quality) or **Every 2nd inline (faster)**, which follows the other inlines with the same gating but no smoothing, about twice as fast.\n7. Click a seed point on a peak or trough in the section.\nExpected: picks appear to both sides of the seed and stop at weak amplitude, a jump above the limit, or low correlation (for example at a fault).\n\nCommon problems:\n- Tracking stops too early: lower **Stop at faults**, raise **Max jump**, or lower **Min amplitude**.\n- It runs across a fault: raise **Stop at faults**.\n- Use **Undo** (or Ctrl+Z) to remove a bad result; **Hold-out check** scores tracking against held-out lines.\n\nAfter **Auto-track 3D**, the status line shows the time per section: \"Per section: smoothing X ms, follower Y ms\". Please send these two numbers from your own machine; they decide whether a faster build is worth it. Related controls: **Method**, **3D method**, **3D smoothing**, **Stop at faults**.",
    "draft": false
   },
   {
@@ -1099,6 +1160,7 @@
    "status": "DRAFT (from code, needs live walkthrough)",
    "app_version": "unversioned",
    "keywords": [
+    "save project",
     "project",
     "save",
     "open",
@@ -1163,6 +1225,7 @@
    "status": "DRAFT (from code, needs live walkthrough)",
    "app_version": "unversioned",
    "keywords": [
+    "tie well synthetic",
     "well",
     "las",
     "tops",
