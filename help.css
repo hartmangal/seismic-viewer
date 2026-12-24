@@ -8,3 +8,21 @@
 .rh-about-top h2{font-size:17px;margin:0}.rh-about-top button{min-width:34px;font-size:18px;padding:2px 8px}
 .rh-about-dialog figure{margin:0}.rh-about-dialog img{display:block;width:min(100%,calc(100dvh - 138px));aspect-ratio:1;margin:0 auto;object-fit:contain;border-radius:8px}
 .rh-about-dialog figcaption{color:#bdc9d4;font-size:12px;margin:10px 0 0;text-align:center}
+.rh-about-dialog{width:min(1000px,calc(100vw - 24px));overflow:hidden;padding:0}
+.rh-about-top{padding:14px 18px 13px;margin:0;border-bottom:1px solid #384552}
+.rh-about-layout{display:grid;grid-template-columns:minmax(235px,0.8fr) minmax(0,1fr);gap:24px;padding:18px;align-items:start;max-height:calc(100dvh - 90px);overflow:auto;overscroll-behavior:contain}
+.rh-about-layout:focus-visible{outline:2px solid #56b4e9;outline-offset:-3px}
+.rh-about-layout img{width:100%}
+.rh-about-story{min-width:0;max-width:65ch}
+.rh-about-story h3{font-size:21px;line-height:1.25;margin:0 0 16px}
+.rh-about-story ol{padding-inline-start:24px;margin:0}
+.rh-about-story li{padding-inline-start:4px;margin:0 0 12px}
+.rh-about-story li:last-child{margin-bottom:0}
+.rh-about-story li::marker{color:#bdc9d4;font-weight:650}
+.rh-about-story h4{font-size:14px;line-height:1.4;margin:0 0 4px}
+.rh-about-story p{line-height:1.5;margin:0;color:#d4dce4}
+@media(max-width:680px){
+ .rh-about-layout{display:block;padding:14px;max-height:calc(100dvh - 114px)}
+ .rh-about-story{margin-top:21px}
+ .rh-about-top{padding-inline:14px}
+}

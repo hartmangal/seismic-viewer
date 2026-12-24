@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Gal Hartman. All rights reserved.
 (function(){
   var data=null,panel;
+  var aboutStory={"title": "Why Zeuglodon Interpreter?", "items": [["The evolutionary leap.", "One of the most striking turns in mammalian evolution was the return to the sea. Over millions of years, the land-dwelling ancestors of whales gave rise to animals that could spend their entire lives in the ocean. Zeuglodon, now known scientifically as Basilosaurus, represents that shift. By the late Eocene it was fully marine, yet it still had tiny hind limbs, a trace of its life on land through its ancestors."], ["The origin of the name.", "In 1839, Richard Owen proposed the name Zeuglodon, from Greek roots meaning \"yoked tooth.\" In cross-section, the lobes of one of its teeth looked as though they were joined by a yoke. Owen recognized the fossils as those of an ancient whale, rather than the marine reptile they had first been taken for. The earlier name, Basilosaurus, remains the accepted scientific name."], ["The next stage in seismic interpretation.", "The name expresses the ambition behind Zeuglodon Interpreter: a shift from using software mainly to map what we see in the seismic data to using AI to help test what those observations could mean. The goal is to bring AI into the work of maturing a prospect: comparing geological interpretations, making uncertainty visible, and deciding what evidence would most improve the next decision. The geoscientist still makes the call. The change is in what they can test before making it."]]};
   function esc(s){return String(s).replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c];});}
   function md(b){return esc(b).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/\n/g,'<br>');}
   function load(cb){if(data)return cb();fetch('help/help.json').then(function(r){return r.json();}).then(function(j){data=j;cb();})
@@ -21,9 +22,10 @@
     aboutLink.onclick=function(){
       var d=document.querySelector('.rh-about-dialog');
       if(!d){d=document.createElement('dialog');d.className='rh-about-dialog';d.setAttribute('aria-labelledby','rh-about-title');
-        d.innerHTML='<form method="dialog" class="rh-about-top"><h2 id="rh-about-title">About Zeuglodon Interpreter</h2><button aria-label="Close About">&times;</button></form><figure><img src="branding/zeuglodon-illustration.jpg" alt="A prehistoric whale rising toward a stormy sea surface above folded sedimentary layers."><figcaption>Zeuglodon rising through an ancient sea</figcaption></figure>';
+        d.innerHTML='<form method="dialog" class="rh-about-top"><h2 id="rh-about-title">About Zeuglodon Interpreter</h2><button aria-label="Close About">&times;</button></form><div class="rh-about-layout" tabindex="0" role="region" aria-label="Illustration and name story"><figure><img src="branding/zeuglodon-illustration.jpg" alt="A prehistoric whale rising toward a stormy sea surface above folded sedimentary layers."><figcaption>Zeuglodon rising through an ancient sea</figcaption></figure><article class="rh-about-story" aria-labelledby="rh-about-story-title"><h3 id="rh-about-story-title">'+esc(aboutStory.title)+'</h3><ol>'+aboutStory.items.map(function(section){return '<li><h4>'+esc(section[0])+'</h4><p>'+esc(section[1])+'</p></li>';}).join('')+'</ol></article></div>';
+        d.addEventListener('close',function(){aboutLink.focus();});
         document.body.appendChild(d);}
-      d.showModal();};
+      d.showModal();d.querySelector('.rh-about-layout').scrollTop=0;};
     panel.querySelector('.rh-x').onclick=function(){panel.style.display='none';};
     panel.querySelector('.rh-q').oninput=function(e){list(e.target.value);};
     panel.addEventListener('click',function(e){var a=e.target.closest('a');if(!a)return;e.preventDefault();
