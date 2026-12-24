@@ -2,3 +2,9 @@
 .rh-panel{display:none;position:fixed;right:12px;bottom:52px;width:360px;max-height:70vh;z-index:9999;background:#fff;color:#111;border:1px solid #888;border-radius:6px;font:13px/1.4 sans-serif;box-shadow:0 4px 16px #0006;overflow:hidden}
 .rh-head{display:flex;gap:6px;padding:8px;border-bottom:1px solid #ccc}.rh-q{flex:1}
 .rh-body{padding:8px;overflow:auto;max-height:55vh}.rh-foot{padding:6px 8px;border-top:1px solid #ccc;font-size:11px;color:#555}
+.rh-about-dialog{font:14px/1.4 system-ui, sans-serif;color:#e8edf2;background:#1f252c;border:1px solid #46525f;border-radius:14px;padding:16px;width:min(540px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-shadow:0 12px 52px #0008}
+.rh-about-dialog::backdrop{background:#061018b0}
+.rh-about-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.rh-about-top h2{font-size:17px;margin:0}.rh-about-top button{min-width:34px;font-size:18px;padding:2px 8px}
+.rh-about-dialog figure{margin:0}.rh-about-dialog img{display:block;width:min(100%,calc(100dvh - 138px));aspect-ratio:1;margin:0 auto;object-fit:contain;border-radius:8px}
+.rh-about-dialog figcaption{color:#bdc9d4;font-size:12px;margin:10px 0 0;text-align:center}
