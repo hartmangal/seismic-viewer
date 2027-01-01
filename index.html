@@ -2890,17 +2890,35 @@ function setLang(l){
   updateInfo();renderItems();resize()}
 function setMode(m){S.mode=m;for(const [id,k] of [['mPick','pick'],['mPan','pan'],['mErase','erase'],['mGrab','grab'],['mTrack','track'],['mTrack3','track3']])$(id).classList.toggle('on',m===k);cv.style.cursor=m==='pan'?'grab':m==='erase'?'not-allowed':m==='grab'?'move':'crosshair'}
 /* ===== Security panel ===== */
-function secExpectedOrigin(){const o=location.origin;return o==='https://hartmangal.github.io'||o==='null'||/^https?:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(o)}
-async function secSha(){if(SEC.sha)return SEC.sha;const t=await (await fetch(location.href,{cache:'no-store'})).text();const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));SEC.sha=[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('');return SEC.sha}
+function secLocalFile(){return location.protocol==='file:'&&(location.origin==='null'||location.origin==='file://')}
+function secExpectedOrigin(){const o=location.origin;return secLocalFile()||o==='https://hartmangal.github.io'||/^https?:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(o)}
+const offlineNode=$('sv-offline-bundle');
+let offlineBundle;
+function offlineAsset(path){
+ if(!offlineNode)return null;
+ offlineBundle??=JSON.parse(offlineNode.textContent);
+ if(!Object.hasOwn(offlineBundle.assets,path))throw new Error('offline asset missing: '+path);
+ return offlineBundle.assets[path];
+}
+async function secFetch(path){
+ const r=await fetch(path,{cache:'no-store'});
+ if(!r.ok)throw new Error('could not read '+path+' (HTTP '+r.status+')');
+ return r;
+}
+async function secDigest(text){const h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+async function secSha(){if(!SEC.sha)SEC.sha=await secDigest(await (await secFetch(location.href)).text());return SEC.sha}
 async function secShow(){
  const b=$('secBody');const L=[];
  const o=location.origin;
  L.push('This page');
- L.push('  Origin: '+(o==='null'?'local file (file://)':o));
+ L.push('  Origin: '+(secLocalFile()?'local file (file://)':o));
  L.push('  Origin check: '+(secExpectedOrigin()?'expected':'UNEXPECTED - this may be a copy hosted somewhere else. Do not open seismic data here.'));
  L.push('  Window: '+(window.self===window.top?'standalone (not embedded in another page)':'EMBEDDED inside another page (iframe) - treat as untrusted'));
  L.push('  Build version: '+SEC.version);
- L.push('  SHA-256 of this file: (computing…)');
+ if(offlineNode){
+  L.push('  Standalone offline copy');
+  L.push('  SHA-256 of the source index.html (before bundling): '+offlineNode.dataset.sourceSha);
+ }else L.push('  SHA-256 of this file: (computing…)');
  L.push('');
  L.push('Storage');
  let sw='unavailable';try{const r=await navigator.serviceWorker.getRegistrations();sw=r.length?r.map(x=>x.scope).join(', '):'none registered'}catch(e){}
@@ -2918,26 +2936,59 @@ async function secShow(){
  L.push(SEC.viol.map(e=>'    '+e.t.slice(11,19)+' '+(e.kind||'')+' '+(e.url||'')+' '+(e.directive||'')).join('\n')||'    none');
  L.push('');
  L.push('Limits of this check');
- L.push('  This panel cannot detect browser extensions, malware or screen recorders on this computer, or observers of the HTTPS connection used to load the page from GitHub Pages.');
+ L.push('  This panel cannot detect browser extensions, malware or screen recorders on this computer.'+(offlineNode?'':' It also cannot detect observers of the HTTPS connection used to load the page from GitHub Pages.'));
  L.push('  The Content-Security-Policy is delivered as a meta tag because GitHub Pages does not allow custom HTTP headers; header-only rules (frame-ancestors, report-uri) therefore cannot be set.');
  b.textContent=L.join('\n');
  $('secPan').style.display='flex';
- secSha().then(x=>{b.textContent=b.textContent.replace('SHA-256 of this file: (computing…)','SHA-256 of this file: '+x)}).catch(e=>{b.textContent=b.textContent.replace('SHA-256 of this file: (computing…)','SHA-256 of this file: unavailable here ('+(e.message||e)+')')})}
+ if(!offlineNode)secSha().then(x=>{b.textContent=b.textContent.replace('SHA-256 of this file: (computing…)','SHA-256 of this file: '+x)}).catch(e=>{b.textContent=b.textContent.replace('SHA-256 of this file: (computing…)','SHA-256 of this file: unavailable here ('+(e.message||e)+')')})}
 async function secOffline(){
+ const btn=$('bSecOff');
+ if(offlineNode||btn.disabled)return;
+ btn.disabled=true;
  try{
   status('Building offline copy…');
-  const [html,qc,gc,mc,ic]=await Promise.all([fetch(location.href,{cache:'no-store'}).then(r=>r.text()),fetch('qi.js',{cache:'no-store'}).then(r=>r.text()),fetch('geoproj-io.js',{cache:'no-store'}).then(r=>r.text()),fetch('ml.js',{cache:'no-store'}).then(r=>r.text()),fetch('idw.js',{cache:'no-store'}).then(r=>r.ok?r.text():'').catch(()=>'')]);
-  let sha='unknown';try{sha=await secSha()}catch(e){}
+  const scripts=['qi.js','geoproj-io.js','ml.js','idw.js','help.js'];
+  const jsonFiles=['help/help.json','models/fault_demo_tiny.svml1.json','models/tracker_tiny.svml1.json'];
+  const illustration='branding/zeuglodon-illustration.jpg';
+  const text=async path=>(await secFetch(path)).text();
+  const [html,css,codes,json,jpg]=await Promise.all([
+   text(location.href),text('help.css'),Promise.all(scripts.map(text)),Promise.all(jsonFiles.map(text)),secFetch(illustration).then(r=>r.blob())
+  ]);
+  const assets={};
+  jsonFiles.forEach((path,i)=>{JSON.parse(json[i]);assets[path]=json[i]});
+  if(jpg.type!=='image/jpeg'||!jpg.size)throw new Error('could not read the About illustration');
+  assets[illustration]=await new Promise((resolve,reject)=>{
+   const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=()=>reject(r.error);r.readAsDataURL(jpg);
+  });
+  const sha=await secDigest(html);
   const stamp='<!-- seismic-viewer offline copy | build '+SEC.version+' | sha256 of source index.html: '+sha+' | generated '+new Date().toISOString()+' -->\n';
-  let out=html.replace(/<script src="qi\.js"[^>]*><\/script>/,'<script>\n'+qc+'\n<\/script>').replace(/<script src="geoproj-io\.js"[^>]*><\/script>/,'<script>\n'+gc+'\n<\/script>').replace(/<script src="ml\.js"[^>]*><\/script>/,'<script>\n'+mc+'\n<\/script>').replace(/<script src="idw\.js"[^>]*><\/script>/,ic?'<script>\n'+ic+'\n<\/script>':'');
-  if(out===html)throw new Error('could not inline the script files');
+  let out=html;
+  function put(pattern,value,label){
+   if(!pattern.test(out))throw new Error('could not replace '+label+' in the source HTML');
+   out=out.replace(pattern,()=>value);
+  }
+  for(const [i,path] of scripts.entries()){
+   // Refuse a premature close tag rather than silently corrupting the exported HTML.
+   if(!codes[i].trim()||/<\/script[\t\n\f\r />]/i.test(codes[i]))throw new Error('could not safely inline '+path);
+   const pattern=new RegExp('^<script src="'+path.replace('.','\\.')+'"[^>]*><\\/script>','m');
+   put(pattern,'<script>\n'+codes[i]+'\n<\/script>',path);
+  }
+  if(!css.trim()||/<\/style[\t\n\f\r />]/i.test(css))throw new Error('could not safely inline Help styling');
+  put(/^<link rel="stylesheet" href="help\.css">/m,'<style>\n'+css+'\n<\/style>','help.css');
+  put(/^<link rel="manifest"[^>]*>\n?/m,'','app manifest');
+  put(/^<link rel="apple-touch-icon"[^>]*>\n?/m,'','home-screen icon link');
+  const packed=JSON.stringify({assets}).replace(/</g,'\\u003c');
+  put(/^<\/head>/m,'<script id="sv-offline-bundle" type="application/json" data-source-sha="'+sha+'">'+packed+'<\/script>\n<\/head>','offline assets');
   if(!saveBlob('seismic-viewer-offline-'+SEC.version+'.html',new Blob([stamp+out],{type:'text/html'}))){status('Download cancelled.');return}
-  status('Offline copy saved: fully self-contained, no network needed.')
- }catch(e){alert('Offline copy failed: '+e.message);status('Offline copy failed: '+e.message)}}
+  status('Offline copy saved with Help, About and both demo models. No internet needed to open it.');
+ }catch(e){alert('Offline copy failed: '+e.message);status('Offline copy failed: '+e.message)}
+ finally{btn.disabled=false;}
+}
 $('bSec').onclick=secShow;
 $('bSecClose').onclick=()=>{$('secPan').style.display='none'};
 $('secPan').onclick=e=>{if(e.target.id==='secPan')$('secPan').style.display='none'};
 $('bSecOff').onclick=secOffline;
+if(offlineNode){$('bSecOff').disabled=true;$('bSecOff').textContent='Already an offline copy';}
 $('bSecWipe').onclick=()=>{if(confirm('Delete ALL data this page stored on this computer (autosaves in localStorage)? The page then reloads.')){try{localStorage.clear()}catch(e){}location.reload()}};
 if(!secExpectedOrigin())status('WARNING: unexpected origin '+location.origin+' - this may be a copy. Check the Security panel before opening data.');
 /* ===== ML faults panel (opt-in, local models only) ===== */
@@ -2990,7 +3041,7 @@ function trkPicks(){ /* picks of the selected horizon on the current section as 
  return n?out:null}
 async function trkUse(txt,src){const m=SVML.parse(txt);if(m.task!=='horizon-track')throw new Error('That file is not a tracker model.');TRK.model=m;TRK.src=src;TRK.note='';SVML.trkPrep(m);trkRender()}
 $('bTrkDemo').onclick=async()=>{try{const k=await trkLoadKept();if(k){await trkUse(k.json,'this computer (saved '+k.saved.slice(0,10)+')');status('Tracker restored from this computer.');return}
-  const t=await (await fetch('models/tracker_tiny.svml1.json',{cache:'no-store'})).text();await trkUse(t,'bundled demo (trained on synthetic data, license-clean)');status('Demo tracker loaded.')}catch(e){TRK.note='Load failed: '+e.message;trkRender()}};
+  const t=offlineAsset('models/tracker_tiny.svml1.json')??await (await secFetch('models/tracker_tiny.svml1.json')).text();await trkUse(t,'bundled demo (trained on synthetic data, license-clean)');status('Demo tracker loaded.')}catch(e){TRK.note='Load failed: '+e.message;trkRender()}};
 $('bTrkReset').onclick=async()=>{try{const db=await mlIdb();await new Promise((res,rej)=>{const tx=db.transaction('models','readwrite');tx.objectStore('models').delete('tracker-current');tx.oncomplete=res;tx.onerror=()=>rej(tx.error)})}catch(e){}TRK.model=null;TRK.note='Kept tracker removed.';trkRender()};
 $('bTrkLearn').onclick=async()=>{if(!TRK.model){status('Load the tracker first.');return}
  const pk=trkPicks();if(!pk){status('Select a horizon that has picks on this section first.');return}
@@ -3044,7 +3095,7 @@ $('bMlClose').onclick=()=>{$('mlPan').style.display='none'};
 $('mlPan').onclick=e=>{if(e.target.id==='mlPan')$('mlPan').style.display='none'};
 $('bMlLoad').onclick=()=>$('mlFile').click();
 $('mlFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{await mlUse(await f.text(),'local file: '+f.name)}catch(err){status('Model load failed: '+err.message)}};
-$('bMlDemo').onclick=async()=>{try{status('Fetching bundled demo model\u2026');const t=await (await fetch('models/fault_demo_tiny.svml1.json',{cache:'no-store'})).text();await mlUse(t,'bundled demo (trained on synthetic data, license-clean)')}catch(e){status('Demo model not available here: '+e.message)}};
+$('bMlDemo').onclick=async()=>{try{status('Loading bundled demo model\u2026');const t=offlineAsset('models/fault_demo_tiny.svml1.json')??await (await secFetch('models/fault_demo_tiny.svml1.json')).text();await mlUse(t,'bundled demo (trained on synthetic data, license-clean)')}catch(e){status('Demo model not available here: '+e.message)}};
 $('bMlRun').onclick=async()=>{
  if(!MLF.model){status('Load an ML model first.');return}
  if(!S.sec||!S.segy){status('Open a section first.');return}
